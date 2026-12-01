@@ -14,6 +14,8 @@
 
 运行 `python3 SKILL/scripts/sample_kit.py render /ABS/EMPTY/demo` 可从随包音频重放一次。脚本只接受指纹相符的固定样例，输出 `demo-replay.json`，不冒充新课的人审记录或正式交付清单。改题后复制工程，用正常 `course.py review-plan` 流程制作。
 
+豆包及显式精简包的题目、笔迹和逐段音频均可重放。运行同一命令生成新的 `video.mp4`、`narration.wav` 和 `preview.html`，无需调用配音 API。
+
 模型按匀加速关系计算位移，方块底边始终贴在斜面。题面先出现，再指图讲解。声音是 Kokoro 公开合成音色，并非作者个人音色；音频来源有明确记录，听感仍由实际试听判断。示例的词锚点按整句时间安排，制作自己课程时继续检查口播与落笔。
 
 XeLaTeX 编译 source.tex 或 student.tex；优先使用本机 Songti SC，否则使用 FandolSong-Regular.otf。所需中文字体由自己的 TeX/字体环境提供，不附系统商业字体。

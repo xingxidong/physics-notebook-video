@@ -208,6 +208,11 @@ def main():
     parser.add_argument('--heard', help='实听后登记逐字带调拼音')
     parser.add_argument('--intended', help='词义待定时，登记本句应读的拼音')
     args = parser.parse_args()
+    from production_workflow import project_command
+    return project_command(args.project, getattr(args,'command','tone_review'), _run_cli, args, parser)
+
+
+def _run_cli(args, parser):
     if (args.clip or args.cue_clip or args.hearings_file or args.pitch or args.heard) and not args.id or args.intended and not args.heard:
         parser.error('取样和实听结果需指定 --id；--intended 配合 --heard 使用。')
     timeline = json.loads((args.project / args.timeline).read_text())

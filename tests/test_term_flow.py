@@ -120,7 +120,7 @@ class TermFlowTest(unittest.TestCase):
                 check(self.root,lesson,enforce=True)
             info = json.loads((self.root/'feedback-check.json').read_text())
             self.assertEqual({r['term'] for r in info['term_occurrences'] if r['split_in_script']},
-                             {'电压差','电压','桥接'})
+                             {'电压差','电压','桥接','桥接支路'})
             lesson['pages'][0]['cues'] = [dict(id='a',tts='图中的电压差。桥接支路。')]
             self.assertNotEqual(check(self.root,lesson,enforce=True)['status'],'blocked')
 

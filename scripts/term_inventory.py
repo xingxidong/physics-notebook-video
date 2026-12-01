@@ -1,6 +1,7 @@
 """Bind the producer's semantic vocabulary pass to the exact spoken sentence."""
 from hashlib import sha256
 import json
+import re
 from pathlib import Path
 
 from pronunciation import HAN_TERM
@@ -24,6 +25,69 @@ def context_digest(lesson,page,cue):
     return text_digest(json.dumps(data,sort_keys=True,ensure_ascii=False))
 
 
+
+def revision_occurrences(lesson, *, require_review=False):
+    """Enumerate every lexical target with its page, sentence and character offset."""
+    from card_speech import symbols_in_order
+    from term_flow import identify
+
+    pages = []
+    for pi, page in enumerate(lesson.get('pages', []), 1):
+        pid = str(page.get('id', f'p{pi:02d}'))
+        cues = [{**cue, 'id': str(cue.get('id', f'{pid}-c{ci:02d}'))}
+                for ci, cue in enumerate(page.get('cues', page.get('beats', [])), 1)]
+        pages.append({**page, 'id': pid, 'cues': cues})
+    data = {**lesson, 'pages': pages}
+    cues = {(page['id'], cue['id']): cue for page in pages for cue in page['cues']}
+    if require_review and lesson.get('term_inventory_version', 1) >= 2:
+        checked = lesson.get('_term_inventory', {})
+        pending = [f'{p}/{c}' for (p, c), cue in cues.items()
+                   if script_text(cue).strip() and sentence_key(p, c) not in checked]
+        if pending:
+            raise ValueError('请先完成 term-inventory 全课逐句盘点：' + ', '.join(pending))
+
+    def occurrence(kind, label, page, cue, offset, stop, field, text, segments, sentence):
+        key = f'{page}/{cue}'
+        selector = f'{kind}:{label.casefold()}'
+        identity = text_digest(json.dumps([selector, key, offset, text], ensure_ascii=False))[:20]
+        return {'occurrence_id': identity, 'selector': selector, 'segment_id': key,
+                'segment_ids': segments, 'offset': offset, 'end_offset': stop,
+                'source_text': text, 'text_field': field, 'original_sentence': sentence}
+
+    rows = []
+    for (page, cue), raw in cues.items():
+        text = raw.get('tts', script_text(raw))
+        key = f'{page}/{cue}'
+        for symbol in symbols_in_order(text):
+            rows.append(occurrence('letter', symbol['symbol'], page, cue, symbol['offset'],
+                                   symbol['end'], 'tts', text, [key], text))
+        # A written single-letter subscript is also spoken, even when the
+        # symbol parser attaches its printed suffix to the previous letter.
+        subscripts = r'(?<=[A-Za-zα-ω])_(?:\{([A-Za-z])\}|([A-Za-z])(?![A-Za-z0-9_]))'
+        for subscript in re.finditer(subscripts, text):
+            group = subscript.lastindex
+            rows.append(occurrence('letter', subscript[group], page, cue, subscript.start(group),
+                                   subscript.end(group), 'tts', text, [key], text))
+
+    addresses = [(pi, ci, f"{page['id']}/{cue['id']}")
+                 for pi, page in enumerate(pages, 1) for ci, cue in enumerate(page['cues'], 1)]
+    address_index = {(pi, ci): index for index, (pi, ci, _) in enumerate(addresses)}
+    for term in identify(data):
+        page, cue = str(term['page']), str(term['cue'])
+        raw = cues[page, cue]
+        text = script_text(raw)
+        pi, ci = map(int, term['id'].split('.')[:2])
+        start = address_index[pi, ci]
+        stop = address_index[tuple(term['end_location'])]
+        segments = [key for _, _, key in addresses[start:stop+1]]
+        field = 'spoken_tts' if 'spoken_tts' in raw else 'tts'
+        tail = term['end_offset'] if start == stop else len(text)
+        rows.append(occurrence('term', term['term'], page, cue, term['offset'], tail,
+                               field, text, segments, term['text']))
+    order = {key: i for i, (_, _, key) in enumerate(addresses)}
+    return sorted(rows, key=lambda row: (order[row['segment_id']], row['offset'], row['selector']))
+
+
 def draft(project,lesson):
     from term_flow import identify
     uses=identify(lesson)
@@ -37,10 +101,11 @@ def draft(project,lesson):
                          'board_actions':cue.get('actions',[]),
                          'terms':[{'term':r['term'],'offset':r['offset']} for r in uses if r['page']==pid and r['cue']==cid and not r['split_in_script']],
                          'extra_terms':[],'exclude':[],'reviewer':'','evidence':''})
-    data={'schema':2,'readings':{},'items':rows}
+    occurrences = revision_occurrences(lesson)
+    data={'schema':2,'readings':{},'items':rows, 'revision_occurrences':occurrences}
     path=Path(project)/'term-inventory-draft.json'
     path.write_text(json.dumps(data,ensure_ascii=False,indent=2))
-    return {'file':str(path),'sentences':len(rows),'status':'needs_semantic_review'}
+    return {'file':str(path),'sentences':len(rows),'revision_occurrences':len(occurrences),'status':'needs_semantic_review'}
 
 
 def apply(project,lesson):

@@ -18,7 +18,8 @@ const {createServer}=await import(pathToFileURL(path.join(runtime,'node_modules/
 const {chromium}=await import(pathToFileURL(path.join(runtime,'node_modules/playwright-core/index.mjs')).href);
 const executable=process.env.CHROME_PATH || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge','/usr/bin/chromium','/usr/bin/chromium-browser','/usr/bin/google-chrome'].find(p=>fs.existsSync(p));
 if(!executable)throw new Error('Chrome/Chromium not found; set CHROME_PATH');
-const encoder=spawn('ffmpeg',['-loglevel','error','-y','-f','image2pipe','-vcodec','png','-framerate',String(data.fps),'-i','-','-an','-c:v','libx264','-preset','fast','-crf','19','-pix_fmt','yuv420p',output],{stdio:['pipe','ignore','pipe']});
+const encoding=data.segment_encoding || ['-an','-c:v','libx264','-preset','fast','-crf','19','-pix_fmt','yuv420p'];
+const encoder=spawn('ffmpeg',['-loglevel','error','-y','-f','image2pipe','-vcodec','png','-framerate',String(data.fps),'-i','-',...encoding,output],{stdio:['pipe','ignore','pipe']});
 let encodeError='',count=0,encoderCode;
 encoder.stderr.on('data',chunk=>encodeError+=chunk.toString());
 const encoded=new Promise(resolve=>encoder.on('close',code=>{encoderCode=code;resolve(code);}));

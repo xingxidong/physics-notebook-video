@@ -83,6 +83,8 @@ def vocabulary(lesson, rules=None):
     for entry in lesson.get('_term_inventory',{}).values():
         for word in entry['extra_terms']:
             words.setdefault(word,PHYSICS_PINYIN.get(word))
+    if '倒数' in words and not rules['polyphones'].get('倒数', {}).get('expected'):
+        words['倒数'] = None
     custom = lesson.get('speech', {}).get('physics_terms', {})
     if not isinstance(custom, dict):
         raise ValueError('speech.physics_terms 按术语填写带调拼音，待定读法可填 null。')
@@ -214,8 +216,9 @@ def identify(data, lesson=None, rules=None):
 # Suggest possible compounds outside the glossary, with their original sentence.
 # A technical suffix alone is not evidence of a term or its pronunciation.
 _TERM_CLAUSE = re.compile(
-    r'(?:^|[，。；：！？,;:!?])\s*(?:再看|先看|比较|测量|计算|求出|求|代入|考察|观察)?'
-    r'(?P<word>[\u3400-\u9fff]{1,8}?(?:电势|密度|长度|系数|截面|阻抗|频率|效应|定理|定律|'
+    r'(?:^|[，。；：！？,;:!?])\s*'
+    r'(?:再看|先看|比较|测量|计算|求出|求|代入|考察|观察|用|按|(?:还)?(?:可以|能|要)?量[一这那]个)?'
+    r'(?P<word>[\u3400-\u9fff]{0,8}?(?:电势|密度|长度|系数|截面|阻抗|频率|效应|定理|定律|'
     r'温标|循环|张力|接触角|半径|势垒|能级|波长|常数|方程|振荡|近似|极化率))'
     r'(?=\s*(?:$|[，。；：！？,;:!?]|随|等于|记为|越|增大|减小))'
 )
@@ -472,6 +475,11 @@ def main():
     parser.add_argument('--heard',nargs=3,metavar=('TOKEN','PRONUNCIATION','FLOW'))
     parser.add_argument('--strict',action='store_true')
     args = parser.parse_args()
+    from production_workflow import project_command
+    return project_command(args.project, getattr(args,'command','term_flow'), _run_cli, args)
+
+
+def _run_cli(args):
     project = args.project
     if args.check_samples:
         results = check_samples(project/args.check_samples)

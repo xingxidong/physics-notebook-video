@@ -59,6 +59,10 @@
         {"type": "component", "name": "wave-profile", "id": "wave-main", "zone": "diagram"},
         {"type": "formula_steps", "id": "wave-chain", "zone": "derivation", "steps": ["y=A\\sin(\\omega t-kx)", "k=\\frac{2\\pi}{\\lambda}"], "color": "blue"}
       ]}]
-    }
+    },
+    {"id": "p09", "title": "弹簧与物块", "problem_id": "spring-oscillator", "cues": [{"id": "spring-oscillator", "tts": "物块连在直弹簧上，先标出平衡位置。", "actions": [{"type": "component", "name": "spring-oscillator", "id": "spring-oscillator-main"}]}]},
+    {"id": "p10", "title": "磁场圆弧", "problem_id": "magnetic-arc", "cues": [{"id": "magnetic-arc", "tts": "沿轨迹找速度的切线方向。", "actions": [{"type": "component", "name": "magnetic-arc", "id": "magnetic-arc-main"}]}]},
+    {"id": "p11", "title": "轨道示意", "problem_id": "orbital-sketch", "cues": [{"id": "orbital-sketch", "tts": "圆点标示中心，外侧的线表示轨道。", "actions": [{"type": "component", "name": "orbital-sketch", "id": "orbital-sketch-main"}]}]},
+    {"id": "p12", "title": "碰撞示意", "problem_id": "collision-sketch", "cues": [{"id": "collision-sketch", "tts": "画出碰撞前的两个物体，再给各自的速度标方向。", "actions": [{"type": "component", "name": "collision-sketch", "id": "collision-sketch-main"}]}]}
   ]
 }

@@ -15,16 +15,31 @@ SAMPLE=ROOT/SAMPLE_PATH
 SHARED_HANZI=Path('assets/hanzi')
 
 
-def verify():
+def verify(project=None):
     manifest=json.loads((SAMPLE/'manifest.json').read_text())
-    for folder, files in ((SAMPLE, manifest['files']),
-                          (ROOT/SHARED_HANZI, manifest.get('shared_hanzi', {}))):
+    if project is None:
+        sources=((SAMPLE,manifest['files']),(ROOT/SHARED_HANZI,manifest.get('shared_hanzi',{})))
+    else:
+        sources=((project,{name:expected for name,expected in manifest['files'].items()
+                           if name=='lesson.json' or name.startswith('audio/')}),)
+    for folder, files in sources:
         for name,expected in files.items():
             path=folder/name
             if (not path.resolve().is_relative_to(folder.resolve()) or not path.is_file()
                     or hashlib.sha256(path.read_bytes()).hexdigest()!=expected):
                 raise ValueError('Bundled example has changed: '+name+'. Copy it as a new lesson and use the review workflow.')
     return manifest
+
+
+def verify_replay(project,data):
+    manifest=verify(project)
+    lesson=json.loads((project/'lesson.json').read_text())
+    expected={f"{page['id']}/{cue['id']}":manifest['files'][cue['audio']]
+              for page in lesson['pages'] for cue in page['cues']}
+    actual={f"{page['id']}/{cue['id']}":cue.get('bundled_source_sha256')
+            for page in data['pages'] for cue in page['cues']}
+    if data['speech'].get('backend')!='user' or actual!=expected:
+        raise ValueError('样例时间轴与随包录音清单不符。')
 
 
 def prune_legacy_sample(root):
@@ -57,7 +72,7 @@ def prune_legacy_sample(root):
 
 
 def render(output,engine='notebook',width=1280):
-    verify();output=output.resolve()
+    manifest=verify();output=output.resolve()
     if output.exists() and any(output.iterdir()):raise ValueError('Choose an empty output directory so an existing lesson is preserved.')
     output.mkdir(parents=True,exist_ok=True)
     for name in ('lesson.json','source.pdf','source.tex','student.tex','student.pdf','incline.tikz','forces.tikz','transcription.json','statement.md','input-manifest.json','script.md','audio','hanzi'):
@@ -72,15 +87,15 @@ def render(output,engine='notebook',width=1280):
     course.write_json(output/'teaching-report.json',teaching)
     if teaching['errors']:raise ValueError('Bundled source check: '+json.dumps(teaching['errors'],ensure_ascii=False))
     args=SimpleNamespace(backend=None,voice=None,draft=False,fps=15)
-    data,pcm,stats=course.prepare(output,lesson,pages,args)
+    recordings={name:expected for name,expected in manifest['files'].items() if name.startswith('audio/')}
+    data,pcm,stats=course.prepare(output,lesson,pages,args,bundled_recordings=recordings)
     font=course.font_path(lesson,output)
     with wave.open(str(output/'narration.wav'),'wb') as w:
         w.setparams((1,2,course.SR,0,'NONE','not compressed'));w.writeframes(pcm)
+    data['narration_sha256']=hashlib.sha256((output/'narration.wav').read_bytes()).hexdigest()
     course.write_json(output/'timeline.json',data);course.export_boards(output,data,font)
-    if engine=='notebook':stats.update(course.video(output,data,font,width))
-    else:
-        from engine_render import render as native
-        stats.update(native(output,data,font,width,engine))
+    from engine_render import render as render_video
+    stats.update(render_video(output,data,font,width,engine,bundled_sample=True))
     audio='data:audio/wav;base64,'+base64.b64encode((output/'narration.wav').read_bytes()).decode()
     template=(ROOT/'assets/player.html').read_text().replace('__DATA__',json.dumps(data,ensure_ascii=False).replace('</','<\\/')).replace('__AUDIO__',audio).replace('__MODELS__',(ROOT/'assets/models.js').read_text())
     (output/'preview.html').write_text(template)
@@ -96,6 +111,11 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('command',choices=['verify','render'])
     parser.add_argument('output',type=Path,nargs='?');parser.add_argument('--renderer',choices=['notebook','motion-canvas','manim'],default='notebook');parser.add_argument('--width',type=int,default=1280)
     args=parser.parse_args()
+    from production_workflow import project_command
+    return project_command(args.output if args.command=='render' else None, 'sample_kit ' + args.command, _run_cli, args, parser)
+
+
+def _run_cli(args, parser):
     if args.command=='verify':
         manifest=verify()
         print(json.dumps({'ok':True,'files':len(manifest['files'])+len(manifest.get('shared_hanzi',{}))}));return

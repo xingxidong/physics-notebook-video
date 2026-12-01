@@ -28,18 +28,22 @@ def pen_conflicts(timeline):
         for index,stroke in enumerate(page.get('strokes', [])):
             if stroke.get('prewritten') or stroke['end'] <= stroke['start'] or stroke['start'] < 0:
                 continue
-            key=(page['id'],stroke.get('cue',''),str(stroke.get('board_id',stroke.get('action',index))))
+            key=(page['id'],stroke.get('cue',''),str(stroke.get('board_id') or stroke.get('action',index)))
             events.append((page.get('start',0)+stroke['start'],page.get('start',0)+stroke['end'],key,index))
     active=[]; reported=set(); warnings=[]
+    scripts={(p['id'],c['id']):c.get('tts',c.get('text','')) for p in timeline['pages'] for c in p.get('cues',[])}
     for begin,end,key,index in sorted(events):
-        active=[event for event in active if event[0]>begin+.001]
+        active=[event for event in active if event[0]>begin+1e-8]
         for _,other in active:
             pair=tuple(sorted((key,other)))
             if pair in reported:
                 continue
             reported.add(pair)
             warnings.append({'code':'parallel-formulas','page':key[0],'cue':key[1],
-                             'time':begin,'message':'两处笔迹同时书写：'+'、'.join('/'.join(k) for k in pair)})
+                             'severity':'error','time':round(begin,3),'elements':[list(k) for k in pair],
+                             'text':scripts.get(key[:2],''),
+                             'spoken_cues':[scripts.get(k[:2],'') for k in pair],
+                             'message':'两处笔迹同时书写：'+'、'.join('/'.join(k) for k in pair)})
         active.append((end,key))
     return warnings
 
@@ -90,6 +94,7 @@ def source_check(project, lesson):
 
 
 def inspect(lesson, timeline):
+    from board_flow import complete
     warnings, evidence = pen_conflicts(timeline), []
     pages = {p['id']:p for p in timeline['pages']}
     by_page = defaultdict(list)
@@ -134,7 +139,7 @@ def inspect(lesson, timeline):
             words = _word_windows(cue,text) if not timeline.get('draft') else []
             begin = cue['start'] + (words[idx][0] if words else 0)
             end = cue['start'] + words[idx+len(anchor)-1][1] if words else cue['end']
-            missing = [key for key in s.get('requires_visible',[]) if not ink[key] or max(e['end'] for e in ink[key])>begin+.001]
+            missing = [key for key in s.get('requires_visible',[]) if not complete(ink[key],begin)]
             if missing:
                 issue('step-diagram','口播引用前应画完并标注：'+', '.join(missing))
             if not drawing or not any(e['end']>=begin and e['start']<=end for e in drawing):

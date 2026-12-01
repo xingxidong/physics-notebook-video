@@ -26,3 +26,27 @@ def trim(clip,audio,rate=24000,settings=True):
         word['end']=min(meta['duration'],max(word['start'],word['end']-start))
     report={'enabled':True,'start':round(start,6),'end':round(duration-end,6),'original_duration':duration}
     return clip[a*2:b*2],meta,report
+
+
+def speech_levels(clip,rate=24000,frame=.005):
+    """Fixed-width RMS without mistaking sample peaks for speech."""
+    import sys
+    samples=array.array('h')
+    samples.frombytes(clip)
+    if sys.byteorder!='little':
+        samples.byteswap()
+    width=max(1,round(rate*frame))
+    return [math.sqrt(sum(value*value for value in block)/len(block))
+            for i in range(0,len(samples),width) if (block:=samples[i:i+width])]
+
+
+def speech_edges(clip,rate=24000):
+    """Return measured leading and trailing silence around sustained activity."""
+    values=speech_levels(clip,rate)
+    threshold=32768*10**(-43/20)
+    # Requiring two consecutive active bins removes isolated edge clicks.
+    active={j for i,(a,b) in enumerate(zip(values,values[1:])) if min(a,b)>=threshold
+            for j in (i,i+1)}
+    if not active:
+        return None
+    return min(active)*.005,max(0,len(clip)/(2*rate)-(max(active)+1)*.005)

@@ -104,6 +104,38 @@ def page_paces(project, lesson):
     return {page: sum(PACE[row['mode']]) / 2 for row in plan['sections'] for page in row['pages']}
 
 
+def recorded_pacing(project, lesson, speech):
+    """Reuse real cue lengths for unchanged speech in a revised lesson."""
+    source = lesson.get('duration_plan')
+    reference = load(project, source).get('reference_timeline') if source else None
+    if not reference:
+        return {}, None
+    from lesson_review import local_file
+    previous = json.loads(local_file(project, reference).read_text())
+    voice_keys = ('backend', 'voice', 'model', 'speed')
+    if previous.get('draft') is not False or any(
+        previous.get('speech', {}).get(key) != speech.get(key) for key in voice_keys
+    ):
+        return {}, None
+    compare_qwen = lambda config: {k:v for k,v in config.get('qwen', {}).items() if k != 'literal_letters_by_text'}
+    if compare_qwen(previous.get('speech', {})) != compare_qwen(speech):
+        return {}, None
+    durations = {}
+    units = seconds = 0
+    for page in previous['pages']:
+        for cue in page['cues']:
+            duration = cue['end'] - cue['start']
+            spoken = cue.get('spoken_tts', cue.get('tts', ''))
+            speed = cue.get('speed', 1)
+            if cue.get('timing') != 'measured' or duration <= 0 or speed <= 0 or not spoken:
+                continue
+            factor=cue.get('delivery_pace',1.0)
+            durations[(page['id'],cue['id'],spoken,speed,factor)]=duration
+            units += sum(char.isalnum() for char in spoken)
+            seconds += duration*speed*factor
+    return durations, units / seconds if units and seconds else None
+
+
 def spoken_budget(previous, current):
     """Estimate voice time from the reference speaker's recorded sentence timings."""
     if previous.get('draft') is not False:
@@ -167,6 +199,75 @@ def compare_pace(previous, current):
     return {'matched_cues': len(matched), 'matched_actions': actions,
             'spoken_seconds': [round(voice_old, 2), round(voice_new, 2)],
             'ink_seconds': [round(pen_old, 2), round(pen_new, 2)], 'issues': issues}
+
+
+ROLE_NAMES = {
+    'algebra': '纯代数化简', 'modeling': '物理建模',
+    'turning_point': '关键转折', 'physical_meaning': '物理意义', 'other': '其他教学内容',
+}
+ALGEBRA_LIMIT, PHYSICS_FLOOR, ROLE_COVERAGE = .45, .25, .80
+
+
+def role_budget(lesson, pages, *, measured=False, sections=None):
+    """Report the relative time each teaching purpose actually gets."""
+    from speech_plan import spoken_length,teaching_preset
+
+    preset=teaching_preset(lesson)
+    algebra_limit,physics_floor=preset['budget'] if preset else (ALGEBRA_LIMIT,PHYSICS_FLOOR)
+    rows, invalid = [], []
+    for page in pages:
+        for cue in page.get('cues', []):
+            role=cue.get('teaching_role')
+            if role is not None and (not isinstance(role,str) or role not in ROLE_NAMES):
+                invalid.append(dict(page=page['id'],cue=cue['id'],code='teaching-role',
+                                    message=f'{page["id"]}/{cue["id"]} 的 teaching_role 未识别。'))
+                role=None
+            spoken=cue.get('spoken_tts',cue.get('tts',cue.get('text','')))
+            if not spoken.strip():
+                continue
+            if 'start' in cue and 'end' in cue:
+                seconds=cue['end']-cue['start']
+            else:
+                try:
+                    count=spoken_length(cue,lesson.get('pronunciation'))
+                except ValueError:
+                    count=sum(ch.isalnum() for ch in spoken)
+                seconds=count/(3.7*cue.get('speed',1)*cue.get('_delivery_pace',1))
+            if seconds>0:
+                rows.append((page['id'],role or 'unclassified',seconds))
+    def summarize(selected):
+        totals=dict.fromkeys((*ROLE_NAMES,'unclassified'),0.0)
+        for _,role,seconds in selected:
+            totals[role]+=seconds
+        total=sum(totals.values())
+        shares={key:(s/total if total else 0) for key,s in totals.items()}
+        physics=sum(shares[k] for k in ('modeling','turning_point','physical_meaning'))
+        classified=1-shares['unclassified'] if total else 0
+        return dict(spoken_seconds=round(total,2),seconds={k:round(v,2) for k,v in totals.items()},
+                    shares={k:round(v,4) for k,v in shares.items()},classified_share=round(classified,4),
+                    physics_share=round(physics,4),
+                    alert=bool(classified>=ROLE_COVERAGE and shares['algebra']>algebra_limit and physics<physics_floor))
+    if not sections:
+        sections=[{'title':p.get('title',p['id']),'pages':[p['id']]} for p in pages if p['id']!='opening-card']
+    by_section=[dict(title=section['title'],pages=section['pages'],
+                     **summarize(row for row in rows if row[0] in section['pages'])) for section in sections]
+    overall=summarize(rows)
+    warnings=list(invalid)
+    any_marked=any(role!='unclassified' for _,role,_ in rows)
+    if any_marked and overall['classified_share']<ROLE_COVERAGE:
+        warnings.append(dict(code='teaching-role-coverage',
+                             message=f'已标注的讲课时间占 {overall["classified_share"]:.0%}。补齐角色标注后再判断全课比例。'))
+    for region in [dict(title='全课',**overall),*by_section]:
+        if region['alert']:
+            algebra,physics=region['shares']['algebra'],region['physics_share']
+            warnings.append(dict(code='teaching-role-imbalance',section=region['title'],
+                                 message=f'{region["title"]}的纯代数化简占 {algebra:.0%}，建模、转折和物理意义合计 {physics:.0%}。把可合并的同类变形留在板书上，把讲解时间用来说明模型、关键一步和结果。'))
+    return dict(status='estimated' if not measured else 'measured',overall=overall,sections=by_section,
+                role_labels=ROLE_NAMES,warnings=warnings,
+                thresholds=dict(algebra=algebra_limit,physics=physics_floor,coverage=ROLE_COVERAGE),
+                teaching_preset=lesson.get('teaching_preset'),
+                recap=preset['repeat'] if preset else None,
+                recommended_minutes=preset.get('minutes') if preset else None)
 
 
 def report(project, lesson, timeline):
@@ -235,7 +336,9 @@ def report(project, lesson, timeline):
         issues.append('时间轴超出备课估算范围。对照分段时长检查口播、落笔和观察安排。')
     if span and target and (target < span[0] or target > span[1]):
         issues.append('指定时长在当前讲法的常见范围之外。用自然节奏补充有作用的先修、推导或应用，或调整例题数量和课次。')
-    return {**plan, 'minimum_seconds': floor, 'timeline_status': 'estimated' if timeline.get('draft') else 'measured',
+    teaching_roles=role_budget(lesson,pages,measured=not timeline.get('draft'),sections=plan['sections'])
+    return {**plan, 'minimum_seconds': floor, 'teaching_roles':teaching_roles,
+            'timeline_status': 'estimated' if timeline.get('draft') else 'measured',
             'timeline_seconds': total, 'issues': issues}
 
 
@@ -268,6 +371,16 @@ def markdown(info):
         current = clock(row['timeline_seconds']) if 'timeline_seconds' in row else '—'
         reason = row.get('reason', '—').replace('|', '／').replace('\n', ' ')
         lines.append(f'| {row["title"].replace("|", "／")} | {planned} | {current} | {reason} |')
+    roles=info.get('teaching_roles')
+    if roles and roles.get('recap'):
+        lines.extend(['',roles['recap']])
+    if roles and roles['overall']['classified_share']:
+        overall=roles['overall']
+        lines.extend(['','口播时长分布（'+('实测' if roles['status']=='measured' else '估算')+'）'])
+        for label,role in [(v,k) for k,v in roles['role_labels'].items()]:
+            lines.append(f'- {label} {overall["shares"][role]:.0%}')
+        lines.append(f'- 未标注 {overall["shares"]["unclassified"]:.0%}')
+        lines.extend('- '+item['message'] for item in roles['warnings'])
     if 'pace_comparison' in info:
         comparison = info['pace_comparison']
         lines.append(f'\n两版有 {comparison["matched_cues"]} 句相同口播，{comparison["matched_actions"]} 处相同落笔可直接比较。')

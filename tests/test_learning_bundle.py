@@ -11,7 +11,7 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 from feedback_bank import applicable_issues, catalog, check, history, preparation, record
 from feedback_review import decide, decisions
-from learning_bundle import DB_REL, ROOT, merge, resolve_sample, sync_cards
+from learning_bundle import isolated_feedback, merge, resolve_sample, sync_cards
 
 
 class PortableLearning(unittest.TestCase):
@@ -51,7 +51,7 @@ class PortableLearning(unittest.TestCase):
     def test_previously_reported_sound_and_writing_errors_apply_to_both_lesson_types(self):
         common={'stalled-speech','rushed-noisy-join','letter-in-sentence',
                 'simultaneous-formula-writing','formula-without-speaking'}
-        with patch.dict(os.environ,PHYSICS_NOTEBOOK_FEEDBACK_DB=str(ROOT/DB_REL)):
+        with isolated_feedback():
             for kind in ('concept','problem'):
                 active={r['key'] for r in applicable_issues({'kind':kind})}
                 self.assertTrue(common <= active, common-active)

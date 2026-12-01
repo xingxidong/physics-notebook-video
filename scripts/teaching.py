@@ -6,7 +6,7 @@ and derivation reasoning still require an independent calculation and visual rev
 import hashlib,json
 from pathlib import Path
 
-def audit(project,lesson,pages):
+def audit(project,lesson,pages,*,teaching_roles=None):
     project=Path(project).resolve();required=lesson.get('kind')=='problem';concept=lesson.get('kind')=='concept';errors=[];warnings=[];step_count=0;motion_count=0;coverage=[]
     def error(code,message):errors.append({'code':code,'message':message})
     def local_file(value):
@@ -64,8 +64,10 @@ def audit(project,lesson,pages):
             from scene_events import validate
             try:validate(raw)
             except ValueError as exc:error('scene-events',f'{page["id"]}: {exc}')
-            if not any(s.get('uses_scene_tracks') for s in raw.get('native_scenes',{}).values()):
-                error('scene-consumer',f'{page["id"]}: native scene must consume scene_tracks and declare uses_scene_tracks')
+            native_consumer=any(s.get('uses_scene_tracks') for s in raw.get('native_scenes',{}).values())
+            ink_consumer=any(b.get('follow') for c in page['cues'] for b in c.get('blocks',[]))
+            if not (native_consumer or ink_consumer):
+                error('scene-consumer',f'{page["id"]}: connect scene_tracks to a following label or declare uses_scene_tracks on its native scene')
         cues={c['id']:c for c in page['cues']};known=set()
         # Raw action ids are stable references to the actual visible math.
         flat=[a for c in page.get('cues',[]) for a in c.get('resolved_actions',c.get('actions',[]))]
@@ -153,7 +155,13 @@ def audit(project,lesson,pages):
                     error('closure-content',f'closure.points 缺少 {labels}。总结要回到具体模型或开场问题，说清关键依据，再落到结论或用法。')
     from step_review import source_check
     errors.extend(source_check(project,lesson))
+    if teaching_roles is None:
+        from lesson_duration import role_budget
+        teaching_roles=role_budget(lesson,pages)
+    warnings.extend(teaching_roles['warnings'])
+    from board_flow import preset_board_notes
+    warnings.extend(preset_board_notes(lesson))
     status='attention' if errors or warnings else 'pass' if required or concept or motion_count or step_count else 'not_applicable'
-    return {'kind':lesson.get('kind'),'status':status,'required':required or concept,'source_intake_required':required,'structural_checks_only':True,'physics_correctness':'not_evaluated_by_this_checker','coverage':coverage,
+    return {'kind':lesson.get('kind'),'status':status,'required':required or concept,'source_intake_required':required,'structural_checks_only':True,'teaching_roles':teaching_roles,'physics_correctness':'not_evaluated_by_this_checker','coverage':coverage,
             'recognized_problem_pages':sum(bool(p.get('problem_card')) for p in pages),'problem_checks':groups,
             'motion_scenes':motion_count,'derivation_steps':step_count,'knowledge_notes':knowledge_notes,'concept_sequence':concept_order,'course_outline':outline_report,'lesson_arc':arc_report,'errors':errors,'warnings':warnings}

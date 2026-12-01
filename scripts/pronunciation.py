@@ -2625,6 +2625,8 @@ def reference_readings():
         sounds = card['readings']
         if len(sounds) == 1 and sounds[0]:
             terms.setdefault(term, sounds[0])
+    # The archived reciprocal sense only covers one use of this homograph.
+    terms.pop('倒数', None)
     for term, card in feedback_cards().items():
         if card.get('feedback_reading'):
             terms[term] = card['feedback_reading']

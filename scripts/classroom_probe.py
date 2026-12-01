@@ -50,6 +50,8 @@ def locate(rows,windows):
             results[row['id']]['reason']='split_in_script'
         elif not row['expected']:
             results[row['id']]['reason']='reading_unresolved'
+        elif row['timing']=='word' and row['end']<=row['start']:
+            results[row['id']]['reason']='uncertain_location'
         else:
             groups[tuple(map(stem,row['expected'].split()))].append(row)
     for wanted, group in groups.items():
@@ -86,16 +88,22 @@ def locate(rows,windows):
         for row in group:
             item=results[row['id']]
             a,b=item['heard_windows']
+            expected = ' '.join(phonetic_form(s) for s in row['expected'].split())
+            item['observations'] = [
+                dict(detector=f'术语窗口 {i+1}', text=' '.join(w['syllables']), times=w['times'],
+                     supports_target=(all(classroom_syllables(row['term'],expected,' '.join(w['syllables'])))
+                                      if w['syllables'] else None))
+                for i,w in enumerate((a,b))]
             if not a['times'] or not b['times'] or any(abs(x-y)>.18 for x,y in zip(a['times'],b['times'])):
                 item['reason']='uncertain_location'
                 continue
-            expected = ' '.join(phonetic_form(s) for s in row['expected'].split())
-            ok=[all(classroom_syllables(row['term'],expected,' '.join(w['syllables']))) for w in (a,b)]
+            if any(tuple(map(stem,w['syllables']))!=wanted for w in (a,b)):
+                item['reason']='uncertain_location'
+                continue
             item['time']=a['times'][0]
-            item['status']=('supports_target' if all(ok) else 'possible_mismatch'
-                            if a['syllables']==b['syllables'] else 'needs_listening')
-            if item['status']=='needs_listening':
-                item['reason']='windows_disagree'
+            supports=[observation['supports_target'] for observation in item['observations']]
+            item['status']=('supports_target' if all(supports) else 'tone_needs_listening'
+                            if any(supports) or a['syllables']!=b['syllables'] else 'possible_mismatch')
     return [results[r['id']] for r in rows]
 
 
@@ -145,11 +153,12 @@ def probe_terms(project, report, media, model_root):
                 checked=locate(group,windows)
                 save_report(path,checked)
             for item,row in zip(checked,group,strict=True):
-                results.append(dict(item,heard_in_final=row['passed']))
+                results.append(dict(item,heard_in_final=row['passed'],model_sha256=signature))
     if len(results)!=len(rows) or len({r['id'] for r in results})!=len(rows):
         raise ValueError('声学检查与术语出现次数不一致。')
     from term_comparison import review_repetitions
     comparison = review_repetitions(results,rows)
-    return dict(**comparison,file=str(media.resolve()),sha256=report.get('sha256'),terms=len(report['terms']),total=len(rows),
+    return dict(**comparison,file=str(media.resolve()),sha256=report.get('sha256'),screening_schema=3,
+                terms=len(report['terms']),total=len(rows),
                 statuses=dict(Counter(r['status'] for r in results)),listened=sum(r['heard_in_final'] for r in results),
                 items=results,classroom_cards=report.get('classroom_cards',{}))

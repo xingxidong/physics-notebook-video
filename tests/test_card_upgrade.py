@@ -14,6 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 from card_speech import lesson_inputs, merged_provider, symbols_in_order, restore_script_words
 from classroom_terms import ARCHIVE, learning_cards, letter_card, practice
 from delivery import inspect_script
+from pronunciation import term_pattern
 from feedback_bank import check, record
 from speech_blind import score
 from term_comparison import review_repetitions
@@ -57,9 +58,18 @@ class ReadingCardTests(unittest.TestCase):
                 data=course(text)
                 entry=inspect_script(data,'minimax')['tts_inputs'][0]
                 self.assertEqual(entry['script'],text)
+                positions = {}
+                mapping = entry['pinyin']
+                matched = list(term_pattern(mapping).finditer(entry['text']))
                 for word,sound in expected:
                     alias=practice()['senses'].get(word,{}).get(sound,{}).get('spoken_as',word)
-                    self.assertEqual(entry['pinyin'][alias],sound)
+                    offset = text.index(word, positions.get(word, 0))
+                    end = offset + len(alias)
+                    positions[word] = offset + len(word)
+                    self.assertEqual(entry['text'][offset:end], alias)
+                    part = next((m for m in matched if m.start() <= offset and end <= m.end()), None)
+                    self.assertIsNotNone(part, (text, word, offset))
+                    self.assertEqual(' '.join(mapping[part.group()].split()[offset-part.start():end-part.start()]), sound)
                 self.assertEqual(entry['dictionary_conflicts'],[])
         data=course('取速度的分量，这个结论很有分量。')
         data['speech']={'term_uses':[dict(page='page',cue='0',term='分量',occurrence=1,reading='fen1 liang4')]}
@@ -100,7 +110,9 @@ class ReadingCardTests(unittest.TestCase):
         sound=io.BytesIO()
         with wave.open(sound,'wb') as stream:
             stream.setparams((1,2,24000,0,'NONE','not compressed'))
-            stream.writeframes(bytes(96000))
+            from array import array
+            from math import sin, pi
+            stream.writeframes(array('h',(round(5000*sin(2*pi*220*i/24000)) for i in range(48000))).tobytes())
         original='取速度的分量，这个结论很有分量。'
         cues=[dict(id='a',tts=original,speech_group='g'),dict(id='b',tts='桥接支路。',speech_group='g')]
         data,_=apply(self.root,dict(title='课堂',speech={'backend':'minimax','audio_mastering':False},
@@ -110,12 +122,17 @@ class ReadingCardTests(unittest.TestCase):
         for c in page['cues']:
             c.update(text=c['tts'],blocks=[])
         response=json.dumps({'data':{'audio':sound.getvalue().hex()}}).encode()
-        with patch('voice.environment',return_value={'MINIMAX_API_KEY':'fixture'}),patch('voice.http',return_value=response) as http:
+        from voice import request_profile
+        profile=request_profile(self.root,data['speech'])
+        receipt={'profile_sha256':'fixture','trial_sha256':'fixture'}
+        with (patch('voice.environment',return_value={'MINIMAX_API_KEY':'fixture'}),
+              patch('trial_review.require_target_voice',return_value=(profile,receipt)),
+              patch('voice.http',return_value=response) as http):
             timeline,_,_=prepare(self.root,data,[page],argparse.Namespace(backend=None,voice=None,draft=False,fps=24))
         payload=http.call_args.args[1]
         self.assertEqual(http.call_count,1)
         self.assertEqual(payload['text'],'取速度的分量，这个结论很有份量。 桥接支路。')
-        self.assertTrue({'分量/(fen1)(liang4)','份量/(fen4)(liang5)','桥接/(qiao2)(jie1)'}.issubset(payload['pronunciation_dict']['tone']))
+        self.assertTrue({'分量/(fen1)(liang4)','份量/(fen4)(liang5)','桥接支路/(qiao2)(jie1)(zhi1)(lu4)'}.issubset(payload['pronunciation_dict']['tone']))
         self.assertEqual(timeline['pages'][0]['cues'][0]['tts'],original)
 
     def test_provider_word_times_return_to_printed_formula(self):

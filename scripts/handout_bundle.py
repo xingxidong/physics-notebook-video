@@ -106,7 +106,7 @@ def compile_clean(root, main, work, *, discover=False):
         raise ValueError('讲义交叉引用或标签有误，请检查编译日志。')
     # Absolute inputs can escape an empty folder. Check the engine's actual inputs.
     system = [Path(p).resolve() for p in ('/usr/local/texlive','/usr/share/texlive','/usr/share/texmf',
-              '/etc/texmf','/var/lib/texmf','/usr/share/fonts','/usr/local/share/fonts','/System/Library/Fonts',
+              '/etc/texmf','/var/lib/texmf','/usr/share/fonts','/usr/local/share/fonts','/System/Library/Fonts','/System/Library/CoreServices/SystemVersion.plist',
               '/Library/Fonts','/opt/homebrew/Cellar','/nix/store','/dev/null','/var/cache/fontconfig')]
     kpse = shutil.which('kpsewhich') or str(Path(exe).with_name('kpsewhich'))
     for var in ('TEXMFDIST','TEXMFSYSVAR','TEXMFSYSCONFIG'):

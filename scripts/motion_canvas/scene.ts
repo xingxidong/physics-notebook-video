@@ -42,23 +42,46 @@ export default makeScene2D(function* (view) {
       lineCap: 'round', lineJoin: 'round',
     }));
   }
+  const track = (id: string, time: number) => {
+    let state = page.scene_tracks.initial[id];
+    for (const event of page.scene_tracks.events) {
+      if (event.track !== id) continue;
+      if (time < event.start) break;
+      let portion = Math.min(1, (time - event.start) / (event.end - event.start));
+      if (event.easing === 'smooth') portion = portion * portion * (3 - 2 * portion);
+      state = event.from + (event.to - event.from) * portion;
+    }
+    return state;
+  };
+  const visible = (stroke: any) => stroke.start <= clock() && clock() < (stroke.visible_until ?? Infinity);
+  const pointsAt = (stroke: any): [number, number][] => {
+    if (!stroke.follow) return stroke.points;
+    const time = Math.max(clock(), stroke.follow_from);
+    const shift = (axis: 'x' | 'y') => {
+      const link = stroke.follow[axis];
+      return link ? link.scale * (track(link.track, time) - link.origin) : 0;
+    };
+    const dx = shift('x'), dy = shift('y');
+    return stroke.points.map(([x, y]: [number, number]) => [x + dx, y + dy]);
+  };
   for (const stroke of page.strokes) {
     root.add(new Line({
-      points: stroke.points, stroke: stroke.color, lineWidth: stroke.width,
+      points: () => pointsAt(stroke), stroke: stroke.color, lineWidth: stroke.width,
       lineCap: 'round', lineJoin: 'round',
-      opacity: () => clock() >= stroke.start ? 1 : 0,
+      opacity: () => visible(stroke) ? 1 : 0,
       end: () => Math.max(0, Math.min(1, (clock() - stroke.start) / (stroke.end - stroke.start))),
     }));
   }
-  const active = () => page.strokes.find((s: any) => s.start <= clock() && s.end > clock());
+  const active = () => page.strokes.find((s: any) => visible(s) && s.end > clock());
   const cursorPosition = () => {
     const s = active();
     if (!s) return [0, 0];
+    const points = pointsAt(s);
     let length = 0;
-    for (let i = 1; i < s.points.length; i++) length += Math.hypot(s.points[i][0] - s.points[i-1][0], s.points[i][1] - s.points[i-1][1]);
+    for (let i = 1; i < points.length; i++) length += Math.hypot(points[i][0] - points[i-1][0], points[i][1] - points[i-1][1]);
     let remaining = length * (clock() - s.start) / (s.end - s.start);
-    for (let i = 1; i < s.points.length; i++) {
-      const a = s.points[i-1], b = s.points[i];
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i-1], b = points[i];
       const span = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (remaining <= span) {
         const f = span ? remaining / span : 0;
@@ -66,7 +89,7 @@ export default makeScene2D(function* (view) {
       }
       remaining -= span;
     }
-    return s.points[s.points.length - 1];
+    return points[points.length - 1];
   };
   root.add(new Circle({width: 10, height: 10, fill: '#355c49', stroke: '#fffef9', lineWidth: 2,
     position: cursorPosition, opacity: () => active() ? 1 : 0}));

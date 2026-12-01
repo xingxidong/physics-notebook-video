@@ -107,3 +107,18 @@ python3 SKILL/scripts/course.py build PROJECT --video --renderer motion-canvas -
 ```
 
 `teaching-report.json` 检查原件与转写、题目显示、模型运动、步骤依赖、口播和公式关联，错误在正式 TTS 前报告。同一题的连续页面使用相同 `problem_id`，首面显示题目；每道题分别具备情景运动与推导链。独立数学推导与物理计算仍负责结论正确性；自动结构报告通过后，还要看实际视频的运动、方向、遮挡和推导衔接。
+
+## 一图起课
+
+把题目照片或截图交给有视觉能力的宿主，可以另附参考解答图。按原图读完整题面，将 LaTeX 数学式放在数学定界符内。记录已知条件、过程、待求量和看不清的位置。下面的识别稿示意字段与用法：
+
+    {
+      "title": "滑块沿斜面运动",
+      "statement": "质量为 $m$ 的滑块沿斜面运动，求加速度 $a$。",
+      "known": ["质量 $m$"],
+      "process": ["滑块沿斜面运动"],
+      "asks": ["加速度 $a$"],
+      "uncertain": []
+    }
+
+使用 course.py init PROJECT --problem-image 题图.png --recognition 识别稿.json。需要时加 --solution-image 解答.png，识别稿可附 solution 字段。可重复传入多张图片。也可先只导入原图，再用 course.py import-recognition PROJECT --recognition 识别稿.json 填入尚未编辑的骨架。仅 Shell 环境时，由可读图的宿主准备识别稿。项目保留原图指纹、题目.tex、可编辑 TikZ 和待审检查。自动匹配已有图形时，骨架的画布参数用来摆图，正式模型的角度、数值、方向和动画按题面另行核对。看不清的符号应回原图复核，再登记识别与公式已审。

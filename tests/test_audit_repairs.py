@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -54,13 +55,20 @@ class AuditRepairs(unittest.TestCase):
         (self.p/'timeline.json').write_text(json.dumps(timeline))
         (self.p/'video.mp4').write_bytes(b'base video')
         captioned=self.p/'video-captioned.mp4';captioned.write_bytes(b'captioned video')
-        checkpoint(self.p,effective_lesson,timeline,self.p/'video.mp4')
-        report={'stage':'final','status':'reviewed','source_sha256':fingerprint(self.p,effective_lesson),
-                'media_sha256':file_hash(captioned),'coverage':{'media':{'file':str(captioned)}},'findings':[]}
-        (self.p/'quality-report.json').write_text(json.dumps(report))
+        checkpoint(self.p,effective_lesson,timeline,captioned)
+        report={'stage':'final','status':'ready_for_review','source_sha256':fingerprint(self.p,effective_lesson),
+                'media_sha256':file_hash(captioned),'coverage':{'media':{'file':str(captioned)}},'findings':[],
+                'manual_review':{'tasks':[]}}
+        report = final_review.attach(self.p,effective_lesson,report)
+        final_review.save(self.p/'quality-report.json',report)
+        self.assertEqual(status(self.p)['next'],'submit-final')
+        packet=final_review.submit_author(self.p,effective_lesson,captioned)
+        self.assertEqual(status(self.p)['next'],'approve-final')
+        final_review.author_response(self.p,effective_lesson,captioned,
+            SimpleNamespace(command='approve-final',revision=packet['revision'],reply='可以了',reviewer='测试夹具'))
         self.assertEqual(status(self.p)['next'],'finalize --video-file '+str(captioned))
         captioned.write_bytes(b'replaced captioned video')
-        self.assertEqual(status(self.p)['next'],'quality-check --stage final')
+        self.assertEqual(status(self.p)['next'],'render')
 
     def test_all_pen_actions_even_without_derivation_metadata(self):
         t={'pages':[{'id':'p1','start':0,'cues':[],
@@ -150,6 +158,10 @@ class AuditRepairs(unittest.TestCase):
             self.assertEqual(lesson[key],settings[key])
 
     def test_review_receipt_needs_observations_and_expires_on_media_change(self):
+        from handout_bundle import build
+        if not (shutil.which('xelatex') or Path('/Library/TeX/texbin/xelatex').is_file()):
+            self.skipTest('requires XeLaTeX')
+        build(self.p,self.lesson)
         (self.p/'video.mp4').write_bytes(b'synthetic media identity')
         (self.p/'timeline.json').write_text('{}')
         result={'stage':'final','status':'ready_for_review','source_sha256':'present',
@@ -162,7 +174,14 @@ class AuditRepairs(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'观察结果'):
             final_review.record(self.p,self.lesson,task['id'],task['token'],'tester','pass')
         final_review.record(self.p,self.lesson,task['id'],task['token'],'test fixture','这是隔离测试中的明确观察记录，不表示实听课程。')
-        self.assertEqual(final_review.require(self.p,self.lesson,self.p/'video.mp4')['status'],'reviewed')
+        media=self.p/'video.mp4'
+        self.assertEqual(final_review.require_producer(self.p,self.lesson,media)['status'],'reviewed')
+        with self.assertRaisesRegex(ValueError,'人工'):
+            final_review.require(self.p,self.lesson,media)
+        packet=final_review.submit_author(self.p,self.lesson,media)
+        final_review.author_response(self.p,self.lesson,media,
+            SimpleNamespace(command='approve-final',revision=packet['revision'],reply='可以了',reviewer='测试夹具'))
+        self.assertEqual(final_review.require(self.p,self.lesson,media)['status'],'reviewed')
         (self.p/'video.mp4').write_bytes(b'changed media')
         with self.assertRaises(ValueError):final_review.require(self.p,self.lesson,self.p/'video.mp4')
 
@@ -199,10 +218,10 @@ class AuditRepairs(unittest.TestCase):
             return subprocess.CompletedProcess(argv,0,'','')
         with patch('qwen_voice.config',return_value=config),patch('qwen_voice.subprocess.run',side_effect=worker):
             cue={'id':'c','tts':'切向分量。','_qwen_input':'切向分量。'}
-            first=qwen_voice.synth(self.p,{},cue)
-            self.assertTrue(qwen_voice.synth(self.p,{},cue)['cache_hit'])
+            first=qwen_voice.synth(self.p,{},cue,trial=True)
+            self.assertTrue(qwen_voice.synth(self.p,{},cue,trial=True)['cache_hit'])
             ref.write_bytes(b'reference2')
-            second=qwen_voice.synth(self.p,{},cue)
+            second=qwen_voice.synth(self.p,{},cue,trial=True)
             self.assertFalse(second['cache_hit'])
             self.assertNotEqual(first['signature']['reference_sha256'],second['signature']['reference_sha256'])
             self.assertEqual(requests[0]['text'],cue['_qwen_input'])

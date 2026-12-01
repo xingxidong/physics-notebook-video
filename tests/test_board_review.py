@@ -107,5 +107,93 @@ class BoardReviewTests(unittest.TestCase):
                 require(root,lesson)
 
 
+    def locked_source(self):
+        def equation(key, latex, zone=None):
+            return dict(type='math',id=key,latex=latex,size=26,**({'zone':zone} if zone else {}))
+        spec={'preset':'lesson-board','zones':{'scratch':[150,400,375,200]},
+              'scratch_zones':['scratch']}
+        return dict(title='锁区验证',show_titles=False,persistent_zones=[
+            dict(id='law',start_page='p',through_cue='summary',rect=[730,115,360,220],
+                 action_ids=['force','energy','result'])],pages=[
+            dict(id='p',layout={**spec,'clear_scratch':[{'cue':'reduce','zones':['scratch']}]},cues=[
+                dict(id='model',tts='从这条关系开始，左边先写一步计算。',actions=[
+                    equation('force','F=ma'),equation('old','v=0','scratch'),
+                    dict(type='line',id='track',zone='diagram',**{'from':[220,230],'to':[440,230]})]),
+                dict(id='reduce',tts='接着写出能量和下一步。',actions=[
+                    equation('energy','E=mv^2/2'),equation('new','v=at','scratch')])]),
+            dict(id='q',layout=spec,cues=[dict(id='summary',tts='现在把结果写出来，并对照前两条关系。',actions=[
+                equation('result','x=vt')])])])
+
+    def test_persistent_zone_survives_clear_and_turn_with_original_positions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lesson,pages,data=self.draft(Path(tmp),self.locked_source())
+            first,second=data['pages']
+            self.assertEqual(check(lesson,pages,data)['errors'],[])
+            by_id=lambda p,key:[s for s in p['strokes'] if s.get('board_id')==key]
+            self.assertTrue(all('visible_until' in s for s in by_id(first,'old')))
+            self.assertTrue(all('visible_until' not in s for s in by_id(first,'force')))
+            self.assertEqual([s['points'] for s in by_id(first,'force')],
+                             [s['points'] for s in by_id(second,'force')])
+            self.assertTrue(by_id(second,'track'))
+            self.assertFalse(by_id(second,'old') or by_id(second,'new'))
+            self.assertEqual(audit_lesson(pages)['warnings'],[])
+
+    def test_persistent_erase_overlap_and_parallel_writing_are_hard_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source=self.locked_source()
+            source['pages'][0]['layout']['clear_scratch'][0]['zones'].append('persistent')
+            source['pages'][0]['cues'][1]['actions'].append(
+                dict(type='text',id='bad',text='F',x=745,y=127,size=26,allow_overlap=True))
+            lesson,pages,data=self.draft(Path(tmp),source)
+            first,second=data['pages']
+            first['strokes'].append(dict(first['strokes'][0],board_id='extra'))
+            second['strokes']=[s for s in second['strokes'] if s.get('board_id')!='force']
+            report=check(lesson,pages,data)
+            errors={row['code']:row for row in report['errors']}
+            self.assertTrue({'persistent-clear','persistent-intrusion','persistent-carry',
+                             'ink-overlap','parallel-formulas'} <= errors.keys(),errors)
+            self.assertEqual(errors['parallel-formulas']['cue'],'model')
+            self.assertIn('这条关系',errors['parallel-formulas']['text'])
+
+    def test_declared_geometry_cannot_block_persistent_zone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source=self.locked_source()
+            source['pages'][1]['layout']={**source['pages'][1]['layout'],'motion_boxes':[
+                dict(cue='summary',fraction=.5,objects={'ball':[725,140,785,190]})]}
+            lesson,pages,data=self.draft(Path(tmp),source)
+            report=check(lesson,pages,data)
+            self.assertIn('persistent-motion',{row['code'] for row in report['errors']})
+
+    def test_following_label_uses_scene_state_and_catches_intrusion(self):
+        from board_flow import stroke_at
+        with tempfile.TemporaryDirectory() as tmp:
+            source=self.locked_source()
+            first=source['pages'][0]
+            first['scene_initial']={'object_x':0}
+            first['scene_events']=[dict(id='move',track='object_x',cue_id='reduce',at='start',duration=.75,to=550)]
+            first['cues'][0]['actions'].append(dict(id='label',type='math',latex='P',x=245,y=140,size=26,
+                 follow={'x':{'track':'object_x'}}))
+            lesson,pages,data=self.draft(Path(tmp),source)
+            page=data['pages'][0]
+            mark=next(s for s in page['strokes'] if s.get('board_id')=='label')
+            before=stroke_at(page,mark,mark['start'])['points'][0][0]
+            after=stroke_at(page,mark,page['duration'])['points'][0][0]
+            self.assertAlmostEqual(after-before,550)
+            self.assertNotIn('scene-consumer',{r['code'] for r in audit(tmp,lesson,pages)['errors']})
+            self.assertIn('persistent-intrusion',{row['code'] for row in check(lesson,pages,data)['errors']})
+
+    def test_runtime_stops_all_renderers_before_creating_cache(self):
+        from engine_render import render
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            _,_,data=self.draft(root,self.locked_source())
+            events=data['pages'][0]['strokes']
+            events.append(dict(events[0],board_id='competing',points=[[610,370],[630,370]]))
+            for engine in ('notebook','manim','motion-canvas'):
+                with self.subTest(engine=engine), self.assertRaisesRegex(ValueError,'同时书写'):
+                    render(root,data,Path('unused.ttf'),1280,engine,preview=True)
+            self.assertFalse((root/'cache/segment_cache_manifest.json').exists())
+
+
 if __name__=='__main__':
     unittest.main()

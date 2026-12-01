@@ -123,7 +123,7 @@ def measure(obj,size):
     if kind=='row': return sum(measure(a,size) for a in args)
     if kind=='frac': return max(measure(a,size*.78) for a in args)+size*.25
     if kind in ('sup','sub'): return measure(args[0],size)+measure(args[1],size*.58)
-    if kind in ('vec','hat','dot'): return measure(args[0],size)
+    if kind in ('vec','hat','dot','ddot'): return measure(args[0],size)
     if kind=='sqrt': return measure(args[0],size)+size*.55
     raise ValueError(obj)
 
@@ -140,7 +140,7 @@ def vertical_bounds(obj,size):
         b=vertical_bounds(a[0],size);c=vertical_bounds(a[1],size*.58);dy=size*(.48 if kind=='sub' else -.37);return min(b[0],c[0]+dy),max(b[1],c[1]+dy)
     b=vertical_bounds(a[0],size)
     if kind=='sqrt':return b[0]-.12*size,b[1]
-    if kind in ('hat','vec','dot'):return min(b[0],-.3*size),b[1]
+    if kind in ('hat','vec','dot','ddot'):return min(b[0],-.3*size),b[1]
     raise ValueError(obj)
 
 def formula(group,obj,x,y,size=34,color=BLUE):
@@ -157,16 +157,32 @@ def formula(group,obj,x,y,size=34,color=BLUE):
     elif kind in ('sup','sub'):
         dx=measure(args[0],size);formula(group,args[0],x,y,size,color)
         formula(group,args[1],x+dx,y+size*(-.37 if kind=='sup' else .48),size*.58,color)
-    elif kind in ('vec','hat','dot'):
+    elif kind in ('vec','hat','dot','ddot'):
         formula(group,args[0],x,y,size,color)
         if kind=='vec': arrow(group,(x,y-size*.10),(x+w,y-size*.10),color,1.8)
         elif kind=='hat': stroke(group,[[x,y],[x+w/2,y-size*.15],[x+w,y]],color,1.8)
-        else: stroke(group,[[x+w*.5,y-size*.14],[x+w*.5+.01,y-size*.14]],color,3)
+        else:
+            centers=(.37,.63) if kind=='ddot' else (.5,)
+            for center in centers:
+                mark=x+w*center
+                stroke(group,[[mark,y-size*.14],[mark+.01,y-size*.14]],color,3)
     elif kind=='sqrt':
         top=vertical_bounds(args[0],size)[0]-.12*size
         stroke(group,[[x,y+size*.50],[x+size*.14,y+size*.72],[x+size*.36,y+top],[x+w,y+top]],color,2)
         formula(group,args[0],x+size*.55,y,size,color)
     return x+w
+
+def math_strokes(latex, x, y, size, color=BLUE):
+    """Compile the board's LaTeX pen paths for use in a diagram or animation."""
+    from mathparse import parse
+    strokes = []
+    groups.append(strokes)
+    try:
+        advance = formula(len(groups)-1, parse(latex), x, y, size, color)
+    finally:
+        groups.pop()
+    return advance, strokes
+
 
 def ellipse(group,c,rx,ry=None,color=INK,width=2.6):
     ry=rx if ry is None else ry

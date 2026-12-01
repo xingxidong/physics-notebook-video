@@ -262,6 +262,11 @@ def main():
     parser.add_argument('--hearings', type=Path)
     parser.add_argument('--strict',action='store_true')
     args=parser.parse_args()
+    from production_workflow import project_command
+    return project_command(args.project, getattr(args,'command','speech_context'), _run_cli, args)
+
+
+def _run_cli(args):
     p=args.project
     timeline=json.loads((p/args.timeline).read_text())
     lesson=timeline

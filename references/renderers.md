@@ -38,6 +38,23 @@ python SKILL/scripts/course.py batch BATCH.json --video --renderer motion-canvas
 python SKILL/scripts/captions.py PROJECT --burn
 ```
 
+
+## 按语段组增量重导
+
+进入第 6 步后，Notebook、Manim 与 Motion Canvas 共用课程目录下的 `cache/segment_cache_manifest.json`。按完整语段安排切点，切点上的口播时间对齐到视频帧。跨越切点的落笔、镜头过渡和连续动作合并到同一单元，原生场景保留整场。下一单元从前面写完的板书和已经到达的动画状态开始。连读标记 `join_with_previous: true` 保留相邻语段的同一画面单元。
+
+单元指纹覆盖文本、录音指纹、处理后的这一段母带、局部笔迹和动画、渲染器、字体与全局样式。正式合成按实际新顺序排列单元，缓存记录包含单元的帧数、帧率、时长和文件指纹。前段变长时，后续稳定单元仍使用原画面，全局字幕按新起点重新生成。若补入停顿、响度修订或跨段动画改变了相邻单元，该单元也重新出片。
+
+所有中间片段使用统一的无音轨 H.264 视频格式。拼接前复查片段指纹和编解码参数，以 FFmpeg 流复制合并画面，统一封装音色锁批准的 24 kHz 音轨。拼接成功后核对帧数、音轨时长、解码指纹，再把实际输出写入修订账本。烧录字幕时，可用同一批板书片段和局部字幕时间复用已烧好的段落。
+
+```sh
+python3 SKILL/scripts/course.py build PROJECT --video --renderer manim
+python3 SKILL/scripts/course.py render PROJECT --renderer manim --force-full-render
+python3 SKILL/scripts/captions.py PROJECT --burn
+```
+
+首次用 0.28.2 重导会建立新缓存。清空片段或需要重新渲染时，使用 `--force-full-render`。该开关也适用于 `build --video`、批量构建以及 `captions.py --burn`。正式配音和复录按音色锁原流程进行。构建报告列出本轮复用及重渲染的单元。
+
 ## 渲染方式
 
 Motion Canvas 通过真实的 `Renderer`、`Scene2D`、`Line`、`Circle` 与信号绘制笔迹和动态物体。无头 Chrome 执行引擎，自定义导出器把 PNG 帧流传给本机 FFmpeg。板书纸张使用共用背景，笔迹和动态模型由 Motion Canvas 的矢量组件绘制。
@@ -77,3 +94,7 @@ Manim 通过 `MovingCameraScene`、`VMobject` 与更新器绘制同一组笔画�
 - [Manim VMobject](https://docs.manim.community/en/stable/reference/manim.mobject.types.vectorized_mobject.VMobject.html)
 
 这次新增的是课程格式适配与本地渲染程序；上游引擎由 npm/pip 安装，保留各自许可。
+
+## 共用板书时序与原生模型层
+
+Notebook、Manim 和 Motion Canvas 在生成画面和读取片段缓存前，都对共用时间轴执行单笔与板书空间检查。图中随动的标记、翻页保留和草稿清屏沿用同一时间轴。原生 Manim 场景使用常驻区时，在场景配置中加 `"geometry_only":true`。将模型、物体和轨迹交给原生场景，图中标记和公式作为课程的共用笔迹动作。桥接层在原生画面上合成笔迹。模型投影框可在 `layout.motion_boxes` 逐点提交，接触及遮挡由成片进一步复看。历史自带图文的原生场景可继续按其原有配置抽帧复看。

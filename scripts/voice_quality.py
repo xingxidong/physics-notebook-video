@@ -276,6 +276,11 @@ def export_term_reel(project, items):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('project');p.add_argument('--strict',action='store_true');a=p.parse_args()
+    from production_workflow import project_command
+    return project_command(a.project, getattr(a,'command','voice_quality'), _run_cli, a)
+
+
+def _run_cli(a):
     report=audit(a.project);print(json.dumps(report,ensure_ascii=False))
     if a.strict and strict_findings(report):raise SystemExit(1)
 

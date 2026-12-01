@@ -79,19 +79,20 @@ def inspect_timeline(records, data):
         page = pages[record['page_id']]
         strokes = []
         for ref in record['actions']:
-            events = [event for event in page['strokes'] if event['cue'] == ref['cue'] and event['action'] == ref['action']]
+            events = [event for event in page['strokes'] if event['cue'] == ref['cue'] and event.get('source_action',event['action']) == ref['action']]
             if not events or any(event.get('render_kind') == 'tex' for event in events):
                 errors.append({'code': 'knowledge-strokes-missing', 'message': f'{record["id"]}: {ref["id"]} has no handwriting on the measured timeline.'})
             strokes.extend(events)
         if not strokes:
             continue
         complete = max(event['end'] for event in strokes)
-        remaining = page['duration'] - complete
+        visible_until=min(s.get('visible_until',page['duration']) for s in strokes)
+        remaining = visible_until - complete
         if remaining + 1e-6 < record['read_seconds']:
             errors.append({'code': 'knowledge-reading-time', 'message': f'{record["id"]}: leave {record["read_seconds"]:g}s after the complete statement and formulas are written.'})
         findings.append({'id': record['id'], 'name': record['name'], 'page_id': page['id'],
                          'complete_at': round(page['start'] + complete, 3),
-                         'visible_until': round(page['start'] + page['duration'], 3),
+                         'visible_until': round(page['start'] + visible_until, 3),
                          'seconds_after_writing': round(remaining, 3)})
     return {'status': 'attention' if errors else 'pass' if records else 'not_applicable',
             'items': findings, 'errors': errors}

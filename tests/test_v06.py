@@ -29,6 +29,10 @@ class PhysicsComponentsV06Tests(unittest.TestCase):
         projectile,_=expand_component({'type':'component','name':'projectile-trajectory','id':'p'},'x')
         trajectory=next(a for a in projectile if a['type']=='stroke')
         self.assertAlmostEqual(trajectory['points'][0][1],trajectory['points'][-1][1],places=6)
+        orbit,_=expand_component({'type':'component','name':'orbital-sketch','id':'o',
+                                  'origin':[360,400],'radius':100,'stretch':.8},'x')
+        self.assertAlmostEqual(orbit[-1]['from'][0],300)
+        self.assertEqual(orbit[-1]['from'][1],400)
         lens,_=expand_component({'type':'component','name':'thin-lens','id':'l'},'x')
         rays=[a for a in lens if a['type']=='line' and a.get('color') in ('red','blue')]
         image=rays[-1]['to']

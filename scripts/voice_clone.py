@@ -3,6 +3,7 @@
 import argparse,json,mimetypes,re,secrets,subprocess,urllib.error,urllib.request
 from pathlib import Path
 from voice import environment
+from handout_bundle import digest
 
 FORMATS={'.mp3','audio/mpeg','.m4a','audio/mp4','.wav','audio/wav','audio/x-wav'}
 
@@ -46,7 +47,11 @@ def clone(project,audio,voice_id,preview_text=None,model='speech-2.8-hd',noise_r
     if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{6,254}[A-Za-z0-9]',voice_id):raise ValueError('voice_id must be 8-256 characters, start with a letter, and use letters, digits, _ or -')
     host=env.get('MINIMAX_API_HOST','https://api.minimaxi.com').rstrip('/')
     if not host.startswith('https://'):raise ValueError('MiniMax endpoint must use HTTPS')
-    body,kind=_multipart({'purpose':'voice_clone'},info);uploaded=_ok(_request(host+'/v1/files/upload',key,body,kind),'upload')
+    reference_sha=digest(info['path'])
+    body,kind=_multipart({'purpose':'voice_clone'},info)
+    if digest(info['path'])!=reference_sha:
+        raise ValueError('克隆参考录音在读取期间发生变化。')
+    uploaded=_ok(_request(host+'/v1/files/upload',key,body,kind),'upload')
     file_id=(uploaded.get('file') or {}).get('file_id')
     if not isinstance(file_id,int):raise RuntimeError('MiniMax upload did not return an integer file_id')
     payload={'file_id':file_id,'voice_id':voice_id,'need_noise_reduction':bool(noise_reduction),'need_volume_normalization':bool(normalize)}
@@ -58,12 +63,17 @@ def clone(project,audio,voice_id,preview_text=None,model='speech-2.8-hd',noise_r
         with urllib.request.urlopen(url,timeout=60) as response:preview.write_bytes(response.read())
     if update_project:
         apply_voice(project,voice_id,model)
-    report={'voice_id':voice_id,'file_id':file_id,'source':str(info['path']),'duration':round(info['duration'],3),'bytes':info['bytes'],'model':model,'noise_reduction':bool(noise_reduction),'volume_normalization':bool(normalize),'preview':str(preview) if preview else None,'project_updated':bool(update_project)}
+    report={'voice_id':voice_id,'reference_sha256':reference_sha,'file_id':file_id,'source':str(info['path']),'duration':round(info['duration'],3),'bytes':info['bytes'],'model':model,'noise_reduction':bool(noise_reduction),'volume_normalization':bool(normalize),'preview':str(preview) if preview else None,'project_updated':bool(update_project)}
     (project/'voice-clone-report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2));return report
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('audio',nargs='?');p.add_argument('--project',required=True);p.add_argument('--voice-id');p.add_argument('--apply-voice-id');p.add_argument('--preview-text');p.add_argument('--model',default='speech-2.8-hd');p.add_argument('--noise-reduction',action='store_true');p.add_argument('--no-normalize',action='store_true');p.add_argument('--update-project',action='store_true');p.add_argument('--confirm-rights',action='store_true')
     a=p.parse_args()
+    from production_workflow import project_command
+    return project_command(a.project, getattr(a,'command','voice_clone'), _run_cli, a)
+
+
+def _run_cli(a):
     if a.apply_voice_id:
         print(apply_voice(a.project,a.apply_voice_id,a.model));return
     if not a.audio or not a.voice_id:raise SystemExit('Audio and --voice-id are required when creating a clone.')

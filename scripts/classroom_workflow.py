@@ -122,7 +122,7 @@ def pilot_pace(project):
     source = trials.get('source_plan', {})
     if source.get('project') != str(project) or source.get('lesson_files') != lesson_stamp(project):
         return None, None
-    samples = [(row.get('audio_sha256'), row.get('text', ''), row.get('duration'))
+    samples = [(row.get('audio_sha256'), row.get('text', ''), row.get('duration')*row.get('preset_pace',1) if row.get('duration') else row.get('duration'))
                for row in trials['items'] if row.get('origin') == 'lesson']
     measured = [(sample, sum(ch.isalnum() for ch in sample[1])) for sample in samples
                 if sample[2] and sample[2] > 0]
@@ -133,7 +133,7 @@ def pilot_pace(project):
     return units / duration if units else None, token(samples)
 
 
-def materials_for_review(project, lesson, plan):
+def materials_for_review(project, lesson, plan, *, allow_pending=False):
     from final_review import token
     from handout_bundle import verified
     from lesson_review import local_file, native_preview
@@ -148,7 +148,7 @@ def materials_for_review(project, lesson, plan):
         raise ValueError('先运行 preview 生成全课无配音 MP4，再运行 review-plan 将该视频列入教案。')
     if not verified(project, lesson):
         raise ValueError('送审前请用当前 LaTeX/TikZ 源码编译学生讲义。')
-    _, voice = require_target_voice(project, lesson.get('speech', {}))
+    _, voice = require_target_voice(project, lesson.get('speech', {}), allow_pending=allow_pending)
     pace, trial_sha = pilot_pace(project)
     if not pace or plan.get('pilot_sha256') != trial_sha:
         raise ValueError('请用这次本课实录试音运行 review-plan，更新送审的预计时长。')
@@ -172,13 +172,13 @@ def materials_for_review(project, lesson, plan):
 
 def packet(project, lesson):
     from lesson_review import current_review
-    result = materials_for_review(project, lesson, current_review(project, lesson))
+    result = materials_for_review(project, lesson, current_review(project, lesson), allow_pending=True)
     save(project / 'classroom-review-packet.json', result)
     return result
 
 
-def require_packet(project, lesson, plan):
-    current = materials_for_review(project, lesson, plan)
+def require_packet(project, lesson, plan, *, allow_pending=False):
+    current = materials_for_review(project, lesson, plan, allow_pending=allow_pending)
     if read(project / 'classroom-review-packet.json') != current:
         raise ValueError('先运行 review-packet 并把这一整套材料发给作者确认。')
     return current
@@ -265,6 +265,7 @@ def register(subs):
         parser.add_argument('--' + role.replace('_', '-'), required=True)
     parser = subs.add_parser('review-packet', help='Bind the review materials, full silent video and separate voice samples')
     parser.add_argument('project')
+    parser.add_argument('--author-confirmation', help='Actual author reply to the submitted set and recordings')
 
 
 def dispatch(args):
@@ -276,4 +277,11 @@ def dispatch(args):
     require_active(project, lesson)
     if args.command == 'review-language':
         return humanize(project, lesson, {role: getattr(args, role) for role in EDIT_ROLES})
-    return packet(project, lesson)
+    if args.author_confirmation:
+        from trial_review import confirm_submitted_samples
+        confirm_submitted_samples(project, args.author_confirmation)
+    result=packet(project, lesson)
+    if read(project/'draft-preview-report.json').get('timeline_sha256'):
+        from lesson_review import write_dashboard
+        result={**result,'dashboard':write_dashboard(project,lesson,'plan')['file']}
+    return result

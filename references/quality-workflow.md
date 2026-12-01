@@ -54,8 +54,31 @@ python3 SKILL/scripts/course.py quality-check PROJECT --stage final
 
 修复顺序通常是物理关系与必要推导、图文标注与显示先后、讲稿与读音、局部节奏和视觉细节。改动后只重做受影响的缓存段，并在更新后的成片里复看一次。反馈区分已运行的自动检查、实际观看试听和待处理项。
 
+## 本地声调检查
+
+在技能目录运行 `python3 scripts/platform_install.py pronunciation-audit`，安装 Pronunciada 1.1.1 与 INT8 模型。也可以在常规安装命令加 `--with-pronunciation-audit`。安装使用独立的 Python 环境，模型存到本机缓存目录。
+
+启用成片音频审查的课程在第 5 步生成 `narration-pronunciation-audit.json`，第 7 步按所选 MP4 生成 `final-pronunciation-audit.json`。两个报告各自绑定实际检查文件的 SHA-256。也可在完整制作流程以外重新检查现有文件。
+
+```sh
+python3 SKILL/scripts/pronunciation_audit.py PROJECT
+python3 SKILL/scripts/pronunciation_audit.py PROJECT --video-file 最终成片.mp4
+```
+
+工具用完整语段里的实际声音逐处查声调，以读音卡和本课词义为准。报告给出原句、页、段、词、预期读法、检测到的声调及时间。先听 `comparison.priority` 中两个模型都指向同一错音的位置，再处理其他 `possible_mismatch`。对定位不可靠或两种识音不一致的位置保留待查。确认录错后整段复录，再从新版 MP4 复查。字母、重读、公式和停连继续走现有检查。完成实听后按对应项目独立登记结果。
+
 ## 板书清晰度与成片体积
 
 `quality-check PROJECT --stage final` 读取实际 MP4。带烧录字幕或自定义文件名时，加 `--video-file 文件名.mp4` 指向准备交付的版本。制作检查列出时长、字节数、分辨率、帧率、音视频编码和各自的平均码率。总平均码率按文件字节数乘八除以时长计算，容器未提供的单轨码率标为未提供。
 
 静止板书容易压缩，连续运动和密集落笔需要更多数据。按报告的时间点打开原片，原尺寸看负号、撇号、上下标、细线和彩色标签，再以正常速度看笔尖附近是否出现色块、拖影或边缘闪动。若最终交付到视频站，在对应清晰度档位复看相同位置。发现损伤后对同一短片段调高编码质量，与源图对看，再决定是否重新导出。平均码率和文件大小用于解释存储开销；清晰度按实际画面评定。
+
+## 视觉关键帧核对表
+
+导出成片后打开 `review-video/visual-keyframes.json` 指向的《视觉关键帧核对表》。整课核心式写完、已登记的状态变化开始与结束，以及口播首次引用的关键标记均可直接查看。点击缩略图可查看原尺寸的本版 MP4 画面。手动登记关键物理量或原生场景状态时，可在 `layout.visual_checkpoints` 写一项：
+
+```json
+{"cue":"start-contact","at":{"word":"刚接触"},"state":"小车刚接触弹簧","visible":["block-mass","velocity-label"]}
+```
+
+`visible` 指向实际板书动作或组。词锚在正式音轨有词级时间时使用实测锚，缺时间时标记为估算。检测核对时间轴和实际 MP4 中与板书手写路径对应的像素，明确缺失会阻断成片复查。模糊、局部笔迹不清或自带图文的原生画面交给制作端复看。状态切换的静帧用来定位，穿模和接触前后的连续动作在原速成片中确认。正式版本的检查与 MP4、时间轴绑定。字幕烧进视频后用 `quality-check PROJECT --stage final --video-file video-captioned.mp4` 检查所选成片。

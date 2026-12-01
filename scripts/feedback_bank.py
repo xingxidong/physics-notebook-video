@@ -354,6 +354,13 @@ def check(project, lesson=None, enforce=False):
               'manual_checks':manual, 'listen':hits, 'tone_targets':tones, 'pronunciation_trial':pronunciation_trial(tones), 'findings':findings,
               'replay':replay(lesson, applicable, hits, findings),
               'status':'blocked' if any(x['severity']=='error' for x in findings) else 'review'}
+    from review_learning import focus_checks
+    review_focus = focus_checks(occurrences,plans)
+    result['learning_checks']['review_focus'] = review_focus
+    for item in review_focus:
+        result['findings'].append(dict(key='human-audio-review',severity='review',
+            page=item['page'],cue=item['cue'],offset=item['offset'],
+            message=f"复听“{item['text']}”这一次的实际读音。重录时已确认的要求：{item['requirement']}"))
     from trial_materials import build_plan, lesson_stamp
     attach_retests(result['learning_checks'],database().resolve())
     trials = build_plan(lesson=lesson, max_extra=12)

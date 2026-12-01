@@ -1,5 +1,5 @@
 """Move a skill's teaching feedback and the short clips used in its listening decisions."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import os
@@ -24,6 +24,10 @@ TRIAL_REVIEWS = '''CREATE TABLE IF NOT EXISTS voice_trial_reviews (
     received TEXT DEFAULT CURRENT_TIMESTAMP)'''
 RETESTS = '''CREATE TABLE IF NOT EXISTS classroom_retests (
     event_uid TEXT PRIMARY KEY, decision_hash TEXT NOT NULL, payload TEXT NOT NULL)'''
+
+
+AUDIO_REVIEWS = """CREATE TABLE IF NOT EXISTS audio_reviews (
+    event_uid TEXT PRIMARY KEY, payload TEXT NOT NULL)"""
 
 
 def prepare_decisions(db):
@@ -79,18 +83,32 @@ def clean_note(text):
                   '已登记的试听片段',text,flags=re.I)
 
 
-def merge(source, dest):
+def merge(source, dest, *, deferred_samples=None):
     """Idempotent across installs and retries, preserving trials, adoptions and withdrawals."""
     source, dest = Path(source).resolve(), Path(dest).resolve()
     if source==dest or not source.is_file():
         return {'reports_added':0,'decisions_added':0}
     dest.parent.mkdir(parents=True,exist_ok=True)
     reports=choices=0
+
+    def copy_sample(row):
+        value, expected = row['sample'], row['sample_sha256']
+        clip = resolve_sample(source, value)
+        rel = (DB_REL.parent/value).as_posix()
+        if not clip.is_file() and deferred_samples and deferred_samples.get(rel) == expected:
+            existing = resolve_sample(dest, value)
+            if not existing.exists():
+                return value
+            if sha(existing) != expected:
+                raise ValueError(f'已有试听片段与登记指纹不符：{existing.name}')
+            return value
+        return keep_sample(dest, clip, expected)
+
     with closing(sqlite3.connect(source.as_uri()+'?mode=ro',uri=True,timeout=30)) as src, \
          closing(sqlite3.connect(dest,timeout=30)) as out, out:
         src.execute('BEGIN')
         tables={row[0] for row in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if not tables.intersection({'reports','decisions','voice_trial_reviews','classroom_retests'}):
+        if not tables.intersection({'reports','decisions','voice_trial_reviews','classroom_retests','audio_reviews'}):
             raise ValueError('选择的文件没有教学反馈或试听记录。')
         out.execute('BEGIN IMMEDIATE')
         out.execute(REPORTS)
@@ -108,8 +126,7 @@ def merge(source, dest):
             for seq,sel,payload,received,event in src.execute(f'SELECT id,selector,payload,received,{uid} FROM decisions ORDER BY received,id'):
                 row=json.loads(payload)
                 if row.get('sample'):
-                    sample=resolve_sample(source,row['sample'])
-                    row['sample']=keep_sample(dest,sample,row['sample_sha256'])
+                    row['sample']=copy_sample(row)
                 encoded=json.dumps(row,ensure_ascii=False,sort_keys=True)
                 if not event:
                     identity=json.dumps([sel,encoded,received,seq],ensure_ascii=False)
@@ -123,17 +140,25 @@ def merge(source, dest):
             for event, decision_hash, payload in src.execute('SELECT event_uid,decision_hash,payload FROM classroom_retests'):
                 row = json.loads(payload)
                 if row.get('sample'):
-                    row['sample'] = keep_sample(dest,resolve_sample(source,row['sample']),row['sample_sha256'])
+                    row['sample'] = copy_sample(row)
                 retests += out.execute('INSERT OR IGNORE INTO classroom_retests VALUES (?,?,?)',
                     (event,decision_hash,json.dumps(row,ensure_ascii=False,sort_keys=True))).rowcount
         if 'voice_trial_reviews' in tables:
             out.execute(TRIAL_REVIEWS)
             for event, case_id, payload, received in src.execute('SELECT event_uid,case_id,payload,received FROM voice_trial_reviews'):
                 row = json.loads(payload)
-                row['sample'] = keep_sample(dest, resolve_sample(source,row['sample']),row['sample_sha256'])
+                row['sample'] = copy_sample(row)
                 trial_reviews += out.execute('INSERT OR IGNORE INTO voice_trial_reviews(event_uid,case_id,payload,received) VALUES(?,?,?,?)',
                     (event,case_id,json.dumps(row,ensure_ascii=False,sort_keys=True),received)).rowcount
+        audio_reviews = 0
+        if 'audio_reviews' in tables:
+            out.execute(AUDIO_REVIEWS)
+            for event, payload in src.execute('SELECT event_uid,payload FROM audio_reviews'):
+                audio_reviews += out.execute('INSERT OR IGNORE INTO audio_reviews VALUES (?,?)',
+                                             (event,payload)).rowcount
     result = {'reports_added':reports,'decisions_added':choices}
+    if 'audio_reviews' in tables:
+        result['audio_reviews_added'] = audio_reviews
     if 'classroom_retests' in tables:
         result['retests_added'] = retests
     if 'voice_trial_reviews' in tables:
@@ -147,9 +172,33 @@ def snapshot(source, dest):
         src.backup(out)
 
 
-def sync_cards(source, dest, *, prefer_incoming=True):
+@contextmanager
+def isolated_feedback():
+    """Use a disposable shared learning snapshot for workflow regression fixtures."""
+    from feedback_bank import database
+    source = database().resolve()
+    with tempfile.TemporaryDirectory(prefix='physics-feedback-test-') as folder:
+        dest = Path(folder)/DB_REL.name
+        if source.is_file():
+            snapshot(source,dest)
+            samples = source.parent/'samples'
+            if samples.is_dir():
+                shutil.copytree(samples, dest.parent/'samples')
+        key = 'PHYSICS_NOTEBOOK_FEEDBACK_DB'
+        prior = os.environ.get(key)
+        os.environ[key] = str(dest)
+        try:
+            yield dest
+        finally:
+            if prior is None:
+                os.environ.pop(key,None)
+            else:
+                os.environ[key] = prior
+
+
+def sync_cards(source, dest, *, prefer_incoming=True, sharded=None):
     """Preserve learned vocabulary in both archives during an install or checkout export."""
-    from classroom_terms import saved_cards
+    from speech_packages import card_members, saved_cards, write_cards
     incoming=saved_cards(source)
     lock_key=hashlib.sha256(str(dest.resolve()).encode()).hexdigest()
     lock=Path(tempfile.gettempdir())/f'physics-classroom-cards-{lock_key}.sqlite3'
@@ -165,12 +214,9 @@ def sync_cards(source, dest, *, prefer_incoming=True):
                 if values:
                     combined[key]=list(dict.fromkeys(values))
             cards[term]=combined
-        if cards!=original:
-            dest.parent.mkdir(parents=True,exist_ok=True)
-            with tempfile.NamedTemporaryFile('w',encoding='utf-8',dir=dest.parent,delete=False) as out:
-                rows=(json.dumps(k,ensure_ascii=False)+': '+json.dumps(v,ensure_ascii=False) for k,v in sorted(cards.items()))
-                out.write('{"schema":1,"cards":{\n'+',\n'.join(rows)+'\n}}\n')
-            os.replace(out.name,dest)
+        if cards != original or (sharded is not None and
+                                  (not dest.is_file() or bool(card_members(dest)) != sharded)):
+            write_cards(dest,cards,sharded=sharded)
 
 
 def reference_files(root):
@@ -199,6 +245,9 @@ def write_reference_history(root, known=None):
 def sync_references(source, dest, *, prefer_incoming=True):
     """Three-way update; keep both independently edited notes instead of losing either."""
     source,dest=Path(source),Path(dest)
+    from doubao_distribution import local_profile
+    stubs = local_profile(source).get('note_stubs', {})
+    target_stubs = local_profile(dest).get('note_stubs', {})
     incoming=reference_files(source)
     known=reference_history(dest)
     for name, hashes in reference_history(source).items():
@@ -212,6 +261,12 @@ def sync_references(source, dest, *, prefer_incoming=True):
     added=0
     for name,path in incoming.items():
         target=dest/name
+        if target.is_file() and name in stubs and sha(path)==stubs[name]['stub_sha256'] and sha(target)!=sha(path):
+            continue
+        if target.is_file() and name in target_stubs and sha(target)==target_stubs[name]['stub_sha256']:
+            target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(path,target)
+            continue
         if (not prefer_incoming and target.is_file() and sha(target)!=sha(path)
                 and sha(target) in known.get(name,[]) and sha(path) in known.get(name,[])):
             continue  # Exporting from an installation must not roll back a published checkout.
@@ -240,53 +295,82 @@ def sync_references(source, dest, *, prefer_incoming=True):
     return {'notes':len(incoming),'new_conflicts':added}
 
 
-def verify_contents(archive, prefix):
+def database_samples(path):
+    """List required recording hashes and the learning counts from a snapshot."""
+    with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
+        if db.execute('PRAGMA quick_check').fetchone()[0]!='ok':
+            raise ValueError('随行包的学习库损坏。')
+        tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        samples={}
+        counts=dict(reports=db.execute('SELECT count(*) FROM reports').fetchone()[0] if 'reports' in tables else 0,
+                    decisions=0)
+        for table, field in (('decisions','decisions'),('voice_trial_reviews','trial_reviews'),
+                             ('classroom_retests','classroom_retests')):
+            if table not in tables:
+                continue
+            count=0
+            for payload, in db.execute('SELECT payload FROM '+table):
+                count+=1
+                row=json.loads(payload)
+                if not row.get('sample'):
+                    continue
+                clip, expected=row['sample'],row['sample_sha256']
+                value=resolve_sample(path,clip)
+                if Path(clip).is_absolute() or not value.is_relative_to(path.parent/'samples'):
+                    raise ValueError('随行包的试听位置应在包内。')
+                if samples.setdefault(clip, expected)!=expected:
+                    raise ValueError(f'同一试听片段有不同的登记指纹：{clip}')
+            if count or field=='decisions':
+                counts[field]=count
+        if 'audio_reviews' in tables:
+            counts['audio_reviews']=db.execute('SELECT count(*) FROM audio_reviews').fetchone()[0]
+    return counts,samples
+
+
+def verify_contents(archive, prefix, *, doubao=False):
     """Verify the actual portable index and the clips referenced from it, within the ZIP."""
-    from speech_packages import CARDS, CONTEXT, OLD_CARDS, TARGET
+    from doubao_distribution import PROFILE, profile, verify_notes
+    from speech_packages import CARDS, CONTEXT, OLD_CARDS, TARGET, decode_cards, parse_json
     names=set(archive.namelist())
     cards_path=prefix+'/'+CARDS.as_posix()
     modern=cards_path in names
-    cards=json.loads(archive.read(cards_path if modern else prefix+'/'+OLD_CARDS.as_posix()))
-    if cards.get('schema')!=1 or not isinstance(cards.get('cards'),dict):
-        raise ValueError('读音卡文件格式有误。')
+    cards_path = cards_path if modern else prefix+'/'+OLD_CARDS.as_posix()
+    cards=decode_cards(parse_json(archive.read(cards_path)),
+                       lambda name: archive.read(str(Path(cards_path).parent.as_posix())+'/'+name))
     if modern:
         context=json.loads(archive.read(prefix+'/'+CONTEXT.as_posix()))
         practice=json.loads(archive.read(prefix+'/'+TARGET.as_posix()))
         categories={'latin','greek','math_formula','math_function','physics_formula'}
         if not isinstance(context.get('senses'),dict) or not all(practice.get('reference_examples',{}).get(k) for k in categories):
             raise ValueError('随行包缺少术语语境或字母、函数与公式练读。')
-    checked=set()
+    profile_path=prefix+'/'+PROFILE.as_posix()
+    portable=profile(archive.read(profile_path)) if doubao and profile_path in names else {}
+    verify_notes(archive,prefix,portable)
+    external=portable.get('external_samples',{})
+    verified_external=set()
+    present=0
     with tempfile.TemporaryDirectory() as folder:
         path=Path(folder)/DB_REL.name
         path.write_bytes(archive.read(prefix+'/'+DB_REL.as_posix()))
-        with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
-            if db.execute('PRAGMA quick_check').fetchone()[0]!='ok':
-                raise ValueError('随行包的学习库损坏。')
-            tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            count=db.execute('SELECT count(*) FROM reports').fetchone()[0] if 'reports' in tables else 0
-            records=list(db.execute('SELECT payload FROM decisions')) if 'decisions' in tables else []
-            trials=list(db.execute('SELECT payload FROM voice_trial_reviews')) if 'voice_trial_reviews' in tables else []
-            retests=list(db.execute('SELECT payload FROM classroom_retests')) if 'classroom_retests' in tables else []
-            for payload, in [*records, *trials, *retests]:
-                row=json.loads(payload)
-                if not row.get('sample'):
-                    continue
-                clip=row['sample']
-                value=resolve_sample(path,clip)
-                if Path(clip).is_absolute() or not value.is_relative_to(path.parent/'samples'):
-                    raise ValueError('随行包的试听位置应在包内。')
-                identity=(clip,row['sample_sha256'])
-                if identity in checked:
-                    continue
-                audio=archive.read(prefix+'/'+(DB_REL.parent/clip).as_posix())
-                if hashlib.sha256(audio).hexdigest()!=identity[1]:
-                    raise ValueError('随行包的试听片段与登记时不同。')
-                checked.add(identity)
-    result = dict(cards=len(cards['cards']),reports=count,decisions=len(records),samples=len(checked))
+        counts,samples=database_samples(path)
+    for clip, expected in samples.items():
+        name=(DB_REL.parent/clip).as_posix()
+        member=prefix+'/'+name
+        if name in external:
+            if external[name]!=expected:
+                raise ValueError(f'外置试听片段与数据库指纹不符：{clip}')
+            verified_external.add(name)
+        if member in names:
+            if hashlib.sha256(archive.read(member)).hexdigest()!=expected:
+                raise ValueError('随行包的试听片段与登记时不同。')
+            present+=1
+        elif name not in verified_external:
+            raise KeyError(f'随行包缺少试听片段：{clip}')
+    if verified_external != external.keys():
+        raise ValueError('外置试听清单有未登记到自我成长包的条目。')
+    result = dict(cards=len(cards), samples=present, **counts)
     if modern:
         result['target_voice_examples']=sum(map(len,practice['reference_examples'].values()))
-    if retests:
-        result['classroom_retests'] = len(retests)
-    if trials:
-        result['trial_reviews'] = len(trials)
+    if portable:
+        result.update(external_samples=len(samples)-present, note_stubs=len(portable['note_stubs']))
     return result

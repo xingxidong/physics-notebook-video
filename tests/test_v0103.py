@@ -54,17 +54,17 @@ class PronunciationTests(unittest.TestCase):
              patch('voice.environment', return_value={'MINIMAX_API_KEY': 'test-key'}), \
              patch('voice.http', return_value=response) as http, \
              patch('voice.urllib.request.urlopen', side_effect=lambda *a, **k: io.BytesIO(provider_subtitle)):
-            old = synth(tmp, before, affected)
-            synth(tmp, before, unaffected)
-            new = synth(tmp, after, affected)
+            old = synth(tmp, before, affected, trial=True)
+            synth(tmp, before, unaffected, trial=True)
+            new = synth(tmp, after, affected, trial=True)
             self.assertFalse(new['cache_hit'])
             self.assertNotEqual(old['file'], new['file'])
             request = http.call_args.args[1]
             self.assertEqual(request['text'], affected['tts'])
             self.assertEqual(request['pronunciation_dict'], {'tone': ['相位/(xiang4)(wei4)']})
             self.assertEqual(new['words'], [])
-            self.assertTrue(synth(tmp, after, unaffected)['cache_hit'])
-            self.assertTrue(synth(tmp, after, affected)['cache_hit'])
+            self.assertTrue(synth(tmp, after, unaffected, trial=True)['cache_hit'])
+            self.assertTrue(synth(tmp, after, affected, trial=True)['cache_hit'])
             self.assertEqual(http.call_count, 3)
 
 

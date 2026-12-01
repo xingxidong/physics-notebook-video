@@ -21,7 +21,10 @@
     "key": "分量",
     "expected": "fen1 liang4",
     "context_required": true,
-    "observed": "矢量沿坐标轴的分量读音有误；依上下文区分矢量分量与份量、轻重。"
+    "observed": "矢量沿坐标轴的分量读音有误；依上下文区分矢量分量与份量、轻重。",
+    "takeaways": [
+      "矢量的分量读 fēn liàng。物理课中逐次复查。"
+    ]
   },
   {
     "key": "测量",
@@ -35,6 +38,60 @@
     "observed": "逐字补音会把术语拆开。",
     "takeaways": [
       "把“位置矢量”和前后短语放在同一次整句录音里，回听词内节奏和接句。"
+    ]
+  },
+  {
+    "key": "末行",
+    "expected": "mo4 hang2",
+    "focus": "行",
+    "observed": "指出算式的最后一行，行读 háng。",
+    "takeaways": [
+      "指出算式的最后一行，行读 háng。"
+    ]
+  },
+  {
+    "key": "一行式",
+    "expected": "yi1 hang2 shi4",
+    "focus": "行",
+    "observed": "把公式的一行写出来，行读 háng，允许“一”的正常变调。",
+    "takeaways": [
+      "把公式的一行写出来，行读 háng，允许“一”的正常变调。"
+    ]
+  },
+  {
+    "key": "角速度",
+    "expected": "jiao3 su4 du4",
+    "focus": "角",
+    "observed": "“角速度”三字连读，听辨词内有无停顿。",
+    "takeaways": [
+      "“角速度”三字连读，听辨词内有无停顿。"
+    ]
+  },
+  {
+    "key": "单位圆",
+    "expected": "dan1 wei4 yuan2",
+    "focus": "圆",
+    "observed": "“单位圆”三字连读，保持“位”和“圆”的衔接。",
+    "takeaways": [
+      "“单位圆”三字连读，保持“位”和“圆”的衔接。"
+    ]
+  },
+  {
+    "key": "摩擦力矩",
+    "expected": "mo2 ca1 li4 ju3",
+    "focus": "矩",
+    "observed": "读成“摩擦＋力矩”，力矩二字连读。",
+    "takeaways": [
+      "读成“摩擦＋力矩”，力矩二字连读。"
+    ]
+  },
+  {
+    "key": "着地",
+    "expected": "zhao2 di4",
+    "focus": "着",
+    "observed": "脚尖接触地面的语境，按本课确认的 zháo dì 整词连读。",
+    "takeaways": [
+      "脚尖接触地面的语境，按本课确认的 zháo dì 整词连读。"
     ]
   }
 ]

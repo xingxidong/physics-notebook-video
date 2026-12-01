@@ -1,6 +1,7 @@
 import copy,json,math,shutil,subprocess,sys,tempfile,unittest,wave
 from array import array
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
@@ -10,6 +11,32 @@ from voice import master
 from voice_quality import audit
 from voice_clone import apply_voice,inspect_audio
 from layout import page_spec,expand_actions,place_action,focus_spec,focus_state,audit_lesson
+
+
+def approved_trial_fixture(project, cfg, source=None):
+    from handout_bundle import digest
+    from trial_materials import lesson_stamp, make_case
+    from trial_review import confirm_submitted_samples, evidence_token, speech_identity
+    from voice import request_profile
+    from production_workflow import save
+    folder=project/'voice-trial'
+    folder.mkdir(exist_ok=True)
+    if source is None:
+        source=project/'sample.wav'
+        pcm=array('h',(round(5000*math.sin(2*math.pi*200*i/24000)) for i in range(24000)))
+        with wave.open(str(source),'wb') as stream:
+            stream.setparams((1,2,24000,0,'NONE','not compressed'))
+            stream.writeframes(pcm.tobytes())
+    trial=folder/'sample.wav'
+    shutil.copy2(source,trial)
+    row=make_case('lesson-sample','先看物体的运动。','lesson')
+    row.update(audio=trial.name,audio_sha256=digest(trial),synthesis_signature=request_profile(project,cfg),
+               synthesis=None)
+    signature=speech_identity(cfg)
+    row['review_token']=evidence_token(row,signature)
+    save(folder/'trial-results.json',dict(schema=2,speech_fingerprint=signature,items=[row],
+                    source_plan=dict(project=str(project),lesson_files=lesson_stamp(project))))
+    confirm_submitted_samples(project,'测试夹具已试听')
 
 
 class VoiceV04Tests(unittest.TestCase):
@@ -78,15 +105,102 @@ class VoiceV04Tests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('ffmpeg') and Path('/System/Library/Fonts/Supplemental/Songti.ttc').exists(),'formal build needs ffmpeg and a Chinese font')
     def test_formal_course_build_runs_mastering_and_voice_gate(self):
         with tempfile.TemporaryDirectory() as folder:
-            project=Path(folder);rate=24000;duration=2.2;source=project/'input.wav'
+            project=Path(folder).resolve();rate=24000;duration=2.2;source=project/'input.wav'
             samples=array('h',(round(5000*math.sin(2*math.pi*200*i/rate)) for i in range(round(rate*duration))))
             with wave.open(str(source),'wb') as w:w.setnchannels(1);w.setsampwidth(2);w.setframerate(rate);w.writeframes(samples.tobytes())
             lesson={'title':'正式构建测试','show_titles':False,'speech':{'backend':'user','audio_mastering':True},'speech_plan':'speech-plan.json','pages':[{'id':'p01','title':'内部页名','layout':'one-page-problem','problem_id':'motion-01','cues':[{'id':'c1','text':'速度方向沿斜面向下。','audio':'input.wav','focus':{'zone':'derivation','zoom':1.05},'actions':[{'type':'formula_steps','id':'velocity','zone':'derivation','steps':['v=v_0+at','v^2=v_0^2+2ax'],'color':'blue'}]}]}]}
-            plan={'version':1,'cues':{'c1':{'role':'conclusion','tts':'所以，速度方向沿斜面向下。','emphasis':['速度方向']}}}
+            soft=project/'second.wav'
+            with wave.open(str(soft),'wb') as w:
+                w.setparams((1,2,rate,0,'NONE','not compressed'))
+                w.writeframes(array('h',(round(value*.1875) for value in samples)).tobytes())
+            lesson['pages'][0]['cues'].append(dict(id='c2',text='重力沿竖直方向。',audio=soft.name,actions=[]))
+            plan={'version':1,'cues':{'c1':{'role':'conclusion','tts':'所以，速度方向沿斜面向下。',
+                      'emphasis':['速度方向'],'pause_after':0},
+                      'c2':{'pause_before':0,'pause_after':0}}}
             (project/'lesson.json').write_text(json.dumps(lesson,ensure_ascii=False));(project/'speech-plan.json').write_text(json.dumps(plan,ensure_ascii=False))
+            approved_trial_fixture(project,lesson['speech'],source)
             run=subprocess.run([sys.executable,str(ROOT/'scripts/course.py'),'build',str(project),'--video','--fps','12'],capture_output=True,text=True)
             self.assertEqual(run.returncode,0,run.stderr);self.assertTrue((project/'voice-report.json').exists());self.assertTrue((project/'prosody.json').exists());self.assertTrue((project/'video.mp4').exists())
             report=json.loads((project/'build-report.json').read_text());self.assertTrue(report['audio_mastering']['enabled']);self.assertEqual(report['layout_quality'],'pass')
+            from trial_review import verify_locked_timeline
+            from production_workflow import read
+            timeline=read(project/'timeline.json')
+            self.assertEqual(timeline['target_voice']['matched_takes'],2)
+            preflight=read(project/'audio-preflight.json')
+            self.assertEqual(len(preflight['breath_insertions']),1)
+            self.assertGreaterEqual(preflight['breath_insertions'][0]['added_ms'],120)
+            self.assertLessEqual(max(abs(row['delta_db']) for row in preflight['boundaries_in_master']),10)
+            first,second=timeline['pages'][0]['cues']
+            self.assertAlmostEqual((second['start']-first['end']-second.get('frame_grid_padding',0))*1000,
+                                   preflight['breath_insertions'][0]['added_ms'],places=2)
+            self.assertEqual(verify_locked_timeline(project,timeline)['schema'],1)
+            original=source.read_bytes()
+            source.write_bytes(original+b'changed')
+            with self.assertRaisesRegex(ValueError,'音色锁'):
+                verify_locked_timeline(project,timeline)
+            source.write_bytes(original)
+            timeline['pages'][0]['cues'][0]['start']+=.01
+            with self.assertRaisesRegex(ValueError,'实际录音'):
+                verify_locked_timeline(project,timeline)
+
+    def test_missing_approval_and_changed_voice_or_rate_stop_before_http(self):
+        from voice import synth
+        with tempfile.TemporaryDirectory() as folder:
+            project=Path(folder).resolve()
+            cfg={'backend':'minimax','voice':'已批准音色','speed':.97}
+            cue=dict(id='f',tts='先画法向力。')
+            with patch('voice.http') as http:
+                with self.assertRaisesRegex(ValueError,'音色锁'):
+                    synth(project,cfg,cue)
+                approved_trial_fixture(project,cfg)
+                for change,phrase in [({'voice':'另一个音色'},'音色 ID'),({'backend':'glm'},'后端'),
+                                      ({'model':'other-model'},'模型'),({'speed':1},'语速')]:
+                    with self.assertRaisesRegex(ValueError,phrase):
+                        synth(project,{**cfg,**change},cue)
+                with self.assertRaisesRegex(ValueError,'f 的语速'):
+                    synth(project,cfg,{**cue,'speed':.93})
+                http.assert_not_called()
+                self.assertFalse((project/'cache/audio').exists())
+
+    def test_lock_validates_later_group_cues_before_requesting_any_audio(self):
+        import argparse
+        from course import prepare
+        with tempfile.TemporaryDirectory() as folder:
+            project=Path(folder).resolve()
+            cfg={'backend':'minimax','speed':1.}
+            approved_trial_fixture(project,cfg)
+            cues=[dict(id='a',tts='第一句。',speech_group='same'),
+                  dict(id='b',tts='第二句。',speech_group='same',speed=.94)]
+            pages=[dict(id='p',cues=cues)]
+            with patch('voice.synth') as mocked:
+                with self.assertRaisesRegex(ValueError,'p/b 的语速'):
+                    prepare(project,{'speech':cfg},pages,
+                            argparse.Namespace(backend=None,voice=None,draft=False,fps=24))
+                mocked.assert_not_called()
+
+    def test_qwen_reference_and_model_bytes_are_pinned_before_worker(self):
+        from voice import synth
+        with tempfile.TemporaryDirectory() as folder:
+            project=Path(folder).resolve()
+            model=project/'model'
+            model.mkdir()
+            weights=model/'model.safetensors'
+            weights.write_bytes(b'weights A')
+            ref=project/'teacher.wav'
+            ref.write_bytes(b'ref A')
+            cfg={'backend':'qwen','qwen':dict(model=str(model),python=sys.executable,
+                reference_audio=str(ref),reference_text='原声试音')}
+            approved_trial_fixture(project,cfg)
+            cue=dict(id='f',tts='现在写方程。')
+            with patch('qwen_voice.subprocess.run') as worker:
+                ref.write_bytes(b'ref B')
+                with self.assertRaisesRegex(ValueError,'参考录音 SHA-256'):
+                    synth(project,cfg,cue)
+                ref.write_bytes(b'ref A')
+                weights.write_bytes(b'weights B')
+                with self.assertRaisesRegex(ValueError,'模型文件指纹'):
+                    synth(project,cfg,cue)
+                worker.assert_not_called()
 
 
 if __name__=='__main__':unittest.main()

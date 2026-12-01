@@ -6,6 +6,7 @@ from manim import Scene,MovingCameraScene,ImageMobject,VMobject,VGroup,Dot,tempc
 from manim.constants import CapStyleType,LineJointType
 from course import portion
 from layout import focus_state
+from board_flow import stroke_at, visible
 
 def render(payload,output):
     data=json.loads(Path(payload).read_text());page=data['page'];native=data.get('native_scene')
@@ -14,6 +15,26 @@ def render(payload,output):
         sys.path.insert(0,str(Path(native['source']).parent))
         spec=importlib.util.spec_from_file_location('physics_native_scene',native['source']);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
         SceneClass=getattr(module,native.get('class','PhysicsScene'))
+        if native.get('geometry_only'):
+            from manim import MarkupText, Text, MathTex, Tex, Write
+
+            class GeometryScene(SceneClass):
+                def add(self,*objects):
+                    for mob in objects:
+                        if any(isinstance(child,(Text,MarkupText,MathTex,Tex)) for child in mob.get_family()):
+                            raise ValueError('原生模型层的文字和公式请登记为共用板书动作。')
+                    return super().add(*objects)
+
+                def play(self,*animations,**kwargs):
+                    pending=list(animations)
+                    while pending:
+                        animation=pending.pop()
+                        if isinstance(animation,Write):
+                            raise ValueError('原生模型层的落笔须使用共用板书时间轴。')
+                        pending.extend(getattr(animation,'animations',[]))
+                    return super().play(*animations,**kwargs)
+
+            SceneClass=GeometryScene
     else:
         settings.update(frame_width=1280,frame_height=720)
         class NotebookScene(MovingCameraScene):
@@ -49,10 +70,11 @@ def render(payload,output):
                                 e=frame[i];geometry(mob,e['points'],e)
                             else:mob.set_opacity(0)
                     cursor.set_opacity(0)
-                    for i,(mob,e) in enumerate(zip(nodes,events)):
+                    for i,(mob,event) in enumerate(zip(nodes,events)):
+                        e=stroke_at(page,event,t)
                         f=max(0,min(1,(t-e['start'])/(e['end']-e['start'])))
-                        state=0 if t<e['start'] else 2 if f>=1 else 1
-                        if state!=states[i] or state==1:
+                        state=0 if t<e['start'] or not visible(e,t) else 2 if f>=1 else 1
+                        if state!=states[i] or state==1 or state==2 and e.get('follow'):
                             pts=portion(e['points'],f) if state==1 else e['points']
                             if len(pts)<2:pts=[pts[0],[pts[0][0]+.001,pts[0][1]]]
                             geometry(mob,pts,e,opacity=0 if state==0 else 1);states[i]=state

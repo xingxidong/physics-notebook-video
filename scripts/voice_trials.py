@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import urllib.parse
+import wave
 from voice import synth
 from card_speech import merged_provider
 from trial_materials import build_plan, check_plan, make_case, write_plan
@@ -49,6 +50,8 @@ def run(config,output,ids=None,plan_file=None,project=None,max_extra=16):
             'status':'pending','items':records}
     folder=output/'audio';folder.mkdir(exist_ok=True)
     for row in rows:
+        pace=row.get('preset_pace',1.0)
+        preset=row.get('teaching_preset')
         context=json.loads(json.dumps(row['context']))
         context['speech']={**{k:v for k,v in speech.items() if k in (
             'physics_terms','term_uses','non_terms','plain_pronunciation','minimax_pronunciation')},**context.get('speech',{})}
@@ -66,12 +69,28 @@ def run(config,output,ids=None,plan_file=None,project=None,max_extra=16):
             path=next((base/(row['id']+ext) for ext in ('.wav','.mp3','.m4a') if (base/(row['id']+ext)).is_file()),None)
             if path is None:raise ValueError('Missing complete recording: '+row['id'])
             cue['audio']=str(path)
-        audio=synth(output,speech,cue)
-        dest=folder/(row['id']+'.wav');shutil.copy2(audio['file'],dest)
-        entry={**row,'audio':'audio/'+dest.name,'duration':audio['duration'],
+        audio=synth(Path(material['project']) if material.get('project') else output, speech,cue,trial=True)
+        dest=folder/(row['id']+'.wav')
+        duration=audio['duration']
+        if pace!=1:
+            from speech_continuity import pace_pcm
+            with wave.open(audio['file'],'rb') as source:
+                params=source.getparams()
+                if (params.nchannels,params.sampwidth,params.framerate)!=(1,2,24000):
+                    raise ValueError('教学预设试音须为 24 kHz 单声道 PCM16。')
+                clip=pace_pcm(source.readframes(params.nframes),pace)
+            with wave.open(str(dest),'wb') as target:
+                target.setparams(params)
+                target.writeframes(clip)
+            duration=len(clip)/(2*params.framerate)
+        else:
+            shutil.copy2(audio['file'],dest)
+        entry={**row,'audio':'audio/'+dest.name,'duration':duration,
                         'audio_sha256':hashlib.sha256(dest.read_bytes()).hexdigest(),
                         'synthesis_signature':audio.get('signature',{}),'synthesis':audio.get('synthesis'),
                         'planned_input':plan,'review_status':'pending'}
+        if preset:
+            entry.update(teaching_preset=preset,preset_pace=pace)
         entry['review_token']=evidence_token(entry,identity)
         records.append(entry)
         (output/'trial-results.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
@@ -103,12 +122,29 @@ def compare(runs,output):
             found=next((x for x in run['items'] if x['id']==id),None)
             body.append('<td>'+esc(p.name)+'<br>')
             if found:
+                if 'preset_pace' in found:
+                    body.append('教学节奏 '+format(found['preset_pace'],'.2f')+' 倍<br>')
                 link=urllib.parse.quote(os.path.relpath(p/found['audio'],output.parent),safe='/')
                 body.append('<audio controls preload="none" src="'+link+'"></audio>')
             else:body.append('本轮未录')
             body.append('</td>')
         body.append('</tr></table></section>')
     output.write_text(''.join(body))
+
+
+def trial_project(args):
+    if getattr(args,'project',None):
+        return args.project
+    folder=getattr(args,'run',None)
+    if folder:
+        source=folder/'trial-results.json'
+        try:
+            recorded=json.loads(source.read_text()).get('source_plan',{}).get('project')
+            if recorded:
+                return Path(recorded)
+        except (OSError,ValueError):
+            pass
+    return None
 
 
 def main():
@@ -119,6 +155,11 @@ def main():
     p=sub.add_parser('review');p.add_argument('run',type=Path);p.add_argument('--judgments',type=Path,required=True)
     p=sub.add_parser('status');p.add_argument('run',type=Path)
     args=parser.parse_args()
+    from production_workflow import project_command
+    return project_command(trial_project(args), 'voice_trials ' + args.command, _run_cli, args)
+
+
+def _run_cli(args):
     if args.command=='plan':
         plan=write_plan(args.output,project=args.project,max_extra=args.max_extra,rotation=args.rotation)
         print(json.dumps({'file':str(args.output),'sentences':len(plan['items']),'extra':plan['coverage']['selected_extra'],

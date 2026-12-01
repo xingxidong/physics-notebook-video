@@ -10,6 +10,10 @@ CATALOG={
     'circuit-loop':'直流回路',
     'thin-lens':'薄透镜成像',
     'wave-profile':'机械波形',
+    'spring-oscillator':'直弹簧与物块',
+    'magnetic-arc':'带电粒子圆弧示意',
+    'orbital-sketch':'轨道和引力中心示意',
+    'collision-sketch':'两物体碰撞前示意',
 }
 
 def _number(value,name,lo=None,hi=None):
@@ -194,6 +198,53 @@ def _wave(raw):
         {'type':'math','latex':raw.get('wavelength_label',r'\lambda'),'x':(x1+x2)/2-8*s,'y':y-30*s,'size':26*s,'color':'red'},
     ]
 
+def _spring_oscillator(raw):
+    origin=_point(raw.get('origin',[490,400]))
+    length=_number(raw.get('length',180),'length',70,260)
+    amplitude=_number(raw.get('amplitude',12),'amplitude',5,22)
+    count=12
+    path=[_pt(origin,-length,0)]
+    for step in range(1,count):
+        x=-length+length*step/count
+        path.append(_pt(origin,x,amplitude*(-1)**step))
+    path.append(origin)
+    return [
+        {'type':'line','from':_pt(origin,-length,-35),'to':_pt(origin,-length,35)},
+        _poly(path,color='ink',width=2),
+        {'type':'rect','x':origin[0],'y':origin[1]-18,'w':55,'h':36},
+    ]
+
+
+def _arc_guide(raw, *, closed=False):
+    origin=_point(raw.get('origin',[395,410]))
+    radius=_number(raw.get('radius',95),'radius',32,150)
+    sweep=_number(raw.get('sweep',360 if closed else 105),'sweep',15,360)
+    stretch=_number(raw.get('stretch',.72 if closed else 1),'stretch',.45,1)
+    points=[_pt(origin,radius*math.cos(a),-radius*stretch*math.sin(a))
+            for a in (math.radians(180+sweep*i/60) for i in range(61))]
+    marks=[_poly(points,color='blue',width=2),
+           {'type':'line','from':points[12],'to':[points[12][0]+.1,points[12][1]],'width':8}]
+    if closed:
+        focus=_pt(origin,-radius*math.sqrt(1-stretch**2),0)
+        marks.append({'type':'line','from':focus,'to':_pt(focus,.1,0),'width':8})
+    return marks
+
+
+def _orbital_sketch(raw):
+    return _arc_guide(raw,closed=True)
+
+
+def _collision_sketch(raw):
+    origin=_point(raw.get('origin',[330,422]))
+    separation=_number(raw.get('separation',160),'separation',75,280)
+    a,b=origin,_pt(origin,separation,0)
+    return [
+        {'type':'rect','x':a[0]-26,'y':a[1]-19,'w':52,'h':38},
+        {'type':'rect','x':b[0]-26,'y':b[1]-19,'w':52,'h':38},
+        {'type':'line','from':_pt(a,-72,19),'to':_pt(b,72,19)},
+    ]
+
+
 BUILDERS={
     'force-diagram':_force_diagram,
     'inclined-plane':_inclined_plane,
@@ -203,6 +254,10 @@ BUILDERS={
     'circuit-loop':_circuit,
     'thin-lens':_thin_lens,
     'wave-profile':_wave,
+    'spring-oscillator':_spring_oscillator,
+    'magnetic-arc':_arc_guide,
+    'orbital-sketch':_orbital_sketch,
+    'collision-sketch':_collision_sketch,
 }
 
 def expand_component(raw,default_id):

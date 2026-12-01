@@ -48,6 +48,27 @@ class QualityWorkflowTests(unittest.TestCase):
                      {'draft':True,'pages':[{'id':'p','start':0,'cues':[],'strokes':[]}]})
         self.assertEqual(result['coverage'][0]['motion_geometry'],'needs-viewing')
 
+    def test_role_budget_uses_measured_speech_and_preserves_unknown_roles(self):
+        from lesson_duration import role_budget
+        page={'id':'p','title':'径向方程','cues':[]}
+        for idx,(role,length) in enumerate([('algebra',60),('modeling',10),('turning_point',3),
+                                            ('physical_meaning',7),('other',15),(None,5)]):
+            cue=dict(id=str(idx),start=10,end=10+length,tts='核对时长。',role='derive')
+            if role:
+                cue['teaching_role']=role
+            page['cues'].append(cue)
+        result=role_budget({},[page],measured=True)
+        self.assertEqual(result['status'],'measured')
+        self.assertEqual(result['overall']['shares']['algebra'],.60)
+        self.assertEqual(result['overall']['shares']['unclassified'],.05)
+        self.assertEqual(result['sections'][0]['physics_share'],.20)
+        self.assertIn('teaching-role-imbalance',{row['code'] for row in result['warnings']})
+        del page['cues'][0]['teaching_role']
+        result=role_budget({},[page],measured=True)
+        self.assertFalse(result['overall']['alert'])
+        self.assertIn('teaching-role-coverage',{row['code'] for row in result['warnings']})
+
+
     def test_balanced_total_still_detects_rushed_and_padded_sections(self):
         plan={'audience':'竞赛学生','sections':[
             {'title':title,'mode':'derive','spoken_chars':320,'reason':'讲清本段依据','pages':[pid]}

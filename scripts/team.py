@@ -303,6 +303,11 @@ def main():
     p=sub.add_parser('verify-video');p.add_argument('project');p.add_argument('--video',required=True)
     p=sub.add_parser('build-final');p.add_argument('project');p.add_argument('--output',default='lesson.json');p.add_argument('--backend',choices=['glm','doubao','minimax','edge','qwen','user']);p.add_argument('--voice');p.add_argument('--renderer',choices=['notebook','motion-canvas','manim']);p.add_argument('--runtime');p.add_argument('--fps',type=int,choices=[12,24,30],default=24);p.add_argument('--width',type=int,choices=[1280,1920],default=1920)
     args=parser.parse_args()
+    from production_workflow import project_command
+    return project_command(args.project, 'team ' + args.command, _run_cli, args)
+
+
+def _run_cli(args):
     if args.command=='init':init(args.project,args.plan)
     elif args.command=='status':status(args.project,args.fail_on_error)
     elif args.command=='validate':validate(args.project,args.strict_duration)

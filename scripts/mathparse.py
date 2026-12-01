@@ -2,7 +2,7 @@
 import re
 PARTIAL='∂'
 DEGREE='°'
-SYMBOLS={'alpha':'α','beta':'β','gamma':'γ','Gamma':'Γ','eta':'η','delta':'δ','theta':'θ','lambda':'λ','mu':'μ','pi':'π','rho':'ρ','sigma':'σ','tau':'τ','phi':'φ','varphi':'φ','nu':'ν','xi':'ξ','Psi':'Ψ','kappa':'κ','ell':'ℓ','omega':'ω','varepsilon':'ε','epsilon':'ε','Phi':'Φ','Omega':'Ω','Delta':'Δ','Sigma':'Σ','oint':'∮','int':'∫','ast':'*','cdot':'·','times':'×','to':'→','parallel':'∥','infty':'∞','leq':'≤','geq':'≥','approx':'≈','sin':'sin','cos':'cos','tan':'tan','ln':'ln','exp':'exp'}
+SYMBOLS={'alpha':'α','beta':'β','gamma':'γ','Gamma':'Γ','eta':'η','delta':'δ','theta':'θ','lambda':'λ','mu':'μ','pi':'π','rho':'ρ','sigma':'σ','tau':'τ','phi':'φ','varphi':'φ','nu':'ν','xi':'ξ','Psi':'Ψ','kappa':'κ','ell':'ℓ','omega':'ω','varepsilon':'ε','epsilon':'ε','Phi':'Φ','Omega':'Ω','Delta':'Δ','Sigma':'Σ','oint':'∮','int':'∫','ast':'*','cdot':'·','times':'×','to':'→','parallel':'∥','infty':'∞','leq':'≤','geq':'≥','approx':'≈','simeq':'≈','sin':'sin','cos':'cos','tan':'tan','arctan':'arctan','min':'min','ln':'ln','exp':'exp'}
 class Parser:
     def __init__(self,s):self.s=s;self.i=0
     def spaces(self):
@@ -18,9 +18,9 @@ class Parser:
                 if self.i<len(self.s) and self.s[self.i] in ',;! ':self.i+=1;return ' '
                 raise ValueError('Unsupported LaTeX escape')
             cmd=m.group();self.i+=len(cmd)
-            if cmd=='frac':return ['frac',self.atom(),self.atom()]
+            if cmd in ('frac','tfrac','dfrac'):return ['frac',self.atom(),self.atom()]
             if cmd=='sqrt':return ['sqrt',self.atom()]
-            if cmd in ('vec','hat','dot'):return [cmd,self.atom()]
+            if cmd in ('vec','hat','dot','ddot'):return [cmd,self.atom()]
             if cmd in ('lvert','rvert'):return '|'
             if cmd in ('mathrm','mathbf','mathit','text','operatorname'):return self.atom()
             if cmd in ('left','right'):return self.atom()

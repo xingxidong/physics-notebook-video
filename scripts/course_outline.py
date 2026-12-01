@@ -364,6 +364,11 @@ def main():
     parser.add_argument('outline', type=Path)
     parser.add_argument('--output', type=Path, help='Markdown output path for table')
     args = parser.parse_args()
+    from production_workflow import project_command
+    return project_command(args.outline.resolve().parent, 'course_outline ' + args.command, _run_cli, args)
+
+
+def _run_cli(args):
     try:
         outline = load_outline(args.outline.parent, args.outline.name)
         errors = validate(outline)

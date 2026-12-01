@@ -143,6 +143,7 @@ def build_plan(project=None, *, lesson=None, max_extra=16, rotation=0):
             pool.append((3, recent.get((bank, key), -1), row))
     lesson = load_lesson(project) if project else lesson
     occurrences = []
+    pace_cases={}
     spoken_lines = []
     if lesson:
         lesson = copy.deepcopy(lesson)
@@ -159,6 +160,9 @@ def build_plan(project=None, *, lesson=None, max_extra=16, rotation=0):
                 ident = 'lesson-' + fingerprint([page['id'], cue['id'], text])[:14]
                 row = make_case(ident, text, 'lesson', context=case_context(lesson, page, cue),
                                 sources=[{'page': page['id'], 'cue': cue['id']}])
+                pace=cue.get('_delivery_pace',1.0)
+                if lesson.get('teaching_preset') and pace!=1 and pace not in pace_cases:
+                    pace_cases[pace]={**row,'preset_pace':pace,'teaching_preset':lesson['teaching_preset']}
                 if row['targets'] or lesson.get('classroom_workflow_version')==1:
                     pool.append((4 if any(x['feedback_keys'] for x in row['targets']) else 2, 0, row))
         semantic_pending = [dict(page=r['page'], cue=r['cue']) for r in script_inventory(lesson, occurrences)
@@ -190,9 +194,13 @@ def build_plan(project=None, *, lesson=None, max_extra=16, rotation=0):
         row = make_case(ident, example['text'], 'card', flow=example['flow'], sources=[reference])
         if row['targets']:
             pool.append((2, -index, row))
+    cases += list(pace_cases.values())
+    reserved={row['id'] for row in pace_cases.values()}
     seen = {fingerprint([x['text'], x['planned_input']]): x for x in cases}
     candidates, deferred = [], []
     for priority, rank, row in sorted(pool, key=lambda item: (-item[0], -item[1], item[2]['id'])):
+        if row['id'] in reserved:
+            continue
         key = fingerprint([row['text'], row['planned_input']])
         if key in seen:
             seen[key]['sources'].extend(x for x in row['sources'] if x not in seen[key]['sources'])
@@ -220,6 +228,7 @@ def build_plan(project=None, *, lesson=None, max_extra=16, rotation=0):
               'project': str(Path(project).resolve()) if project else None,
               'lesson_files': lesson_stamp(project) if project else {},
               'coverage': {'fixed_sentences': len(fixed), 'selected_extra': len(extra),
+                           'required_preset_paces': sorted(pace_cases),
                            'card_count': len(archive), 'deferred': deferred, 'needs_material': missing,
                            'selected_by_source': {o: sum(r['origin'] == o for r in extra)
                                                   for o in ('history', 'lesson', 'card')},

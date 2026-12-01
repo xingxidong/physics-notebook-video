@@ -78,6 +78,13 @@ class ClassroomTones(unittest.TestCase):
             record('polyphones','停泊','记录错字',focus='湖')
         self.assertEqual(tone_targets('湖泊',cue_overrides={'湖泊':'hu2 po1'})[0]['expected'],'hu2 po1')
         self.assertEqual(tone_targets('倒数。')[0]['expected'],None)
+        for text in ('倒数三秒。', '从十倒数到一。'):
+            with self.subTest(text=text):
+                self.assertEqual(tone_targets(text)[0]['expected'], 'dao4 shu3')
+                lesson = {'pages': [{'id':'p', 'cues':[{'id':'c', 'tts':text}]}]}
+                from card_speech import lesson_inputs
+                result = lesson_inputs(lesson)['p','c']
+                self.assertEqual(result['pinyin']['倒数'], 'dao4 shu3')
         self.assertEqual([h['expected'] for h in tone_targets('求倒数，倒数第二。')],
                          ['qiu2 dao4 shu4', 'dao4 shu3 di4 er4'])
         self.assertEqual(matched_pronunciations('两条曲线。')['曲线'],'qu1 xian4')
@@ -110,7 +117,10 @@ class ClassroomTones(unittest.TestCase):
         for row in rows:
             for x in row['characters']:
                 self.assertEqual(sentence[x['offset']], x['char'])
-        self.assertEqual(tone_targets('矩阵的行和列')[0]['characters'][0]['reading'], 'háng')
+        rows = tone_targets('矩阵的行和列')
+        targets = {(char['char'], char['offset']):char['reading']
+                   for row in rows for char in row['characters']}
+        self.assertEqual(targets['行',3], 'háng')
         self.assertNotIn('矩阵的行', matched_pronunciations('矩阵的行为随参数变化'))
         self.assertEqual(tone_targets('暂且还给谁？')[0]['characters'][0]['reading'], None)
         self.assertEqual(tone_targets('两个相似的图形。')[0]['term'],'相似')

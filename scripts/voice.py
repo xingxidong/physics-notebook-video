@@ -69,41 +69,103 @@ def master(project,cfg,source,duration):
     shutil.copy2(cached,source)
     return {'enabled':True,'cache_hit':hit,'filter':chain,'target_lufs':target,'true_peak_db':peak,'lra':lra,'highpass_hz':highpass}
 
-def synth(project,cfg,cue):
+def request_profile(project,cfg,cue=None,env=None):
+    """Canonical identity of the actual provider request, independent of text."""
+    cue = cue or {}
+    backend = cfg.get('backend','glm')
+    if backend not in DEFAULTS:
+        raise ValueError(f'Unknown speech backend {backend}')
+    env = environment(project) if env is None else env
+    speed = float(cue.get('speed',cfg.get('speed',1)))
+    if not .5 <= speed <= 2:
+        raise ValueError('Speech speed must be between 0.5 and 2')
+    voice = cfg.get('voice') or env.get(backend.upper()+'_VOICE') or DEFAULTS[backend]
+    if backend == 'qwen':
+        from qwen_voice import config, model_identity, sha
+        chosen = config(project,cfg)
+        return dict(backend=backend,engine='qwen-mlx',voice=voice,model=chosen['model'],
+                    model_files_sha256=model_identity(chosen['model']), speed=speed,
+                    reference_sha256=sha(chosen['reference_audio']),
+                    reference_text_sha256=hashlib.sha256(chosen['reference_text'].encode()).hexdigest())
+    model = (cfg.get('model') or env.get('MINIMAX_MODEL','speech-2.8-hd')) if backend=='minimax' else cfg.get('model','')
+    if backend=='glm':
+        model='glm-tts'
+    ref = cfg.get('reference_audio')
+    clone_path = Path(project)/'voice-clone-report.json'
+    clone = json.loads(clone_path.read_text()) if backend=='minimax' and clone_path.is_file() else {}
+    registered = clone.get('voice_id')==voice
+    if registered and not ref:
+        ref = clone.get('source')
+    reference_sha = None
+    if ref:
+        from handout_bundle import digest
+        reference_sha = digest(Path(project)/Path(ref).expanduser())
+        if registered and clone.get('reference_sha256') and clone['reference_sha256']!=reference_sha:
+            raise ValueError('音色锁：克隆参考录音与登记的原始指纹不同。')
+    elif cfg.get('voice_kind')=='clone' or registered:
+        raise ValueError('音色锁：克隆音色缺少参考录音 SHA-256 凭据。')
+    profile=dict(backend=backend, engine=backend,model=model,voice=voice,speed=speed,reference_sha256=reference_sha)
+    if backend=='doubao':
+        profile['resource_id']=cfg.get('resource_id',env.get('DOUBAO_RESOURCE_ID','seed-tts-2.0'))
+    if backend=='minimax':
+        profile['host']=env.get('MINIMAX_API_HOST','https://api.minimaxi.com').rstrip('/')
+    if backend=='user':
+        from trial_review import recording_set
+        profile['recording_set_sha256']=recording_set(project)
+    return profile
+
+
+def synth(project,cfg,cue,*,approved=None,trial=False):
+    from handout_bundle import digest
+    from trial_review import require_target_voice, verify_request
     project=Path(project);env=environment(project);backend=cfg.get('backend','glm')
-    if backend not in DEFAULTS:raise ValueError(f'Unknown speech backend {backend}')
+    if not trial and approved is None:
+        approved,_=require_target_voice(project,cfg)
+    actual=request_profile(project,cfg,cue,env)
+    if not trial:
+        verify_request(approved, actual, cue['id'])
     if backend=='qwen':
         from qwen_voice import synth as local_synth
-        return local_synth(project,cfg,cue)
-    voice=cfg.get('voice') or env.get(backend.upper()+'_VOICE') or DEFAULTS[backend]
-    speed=float(cue.get('speed',cfg.get('speed',1.0)));pitch=cue.get('pitch',cfg.get('pitch','+0Hz'));volume=float(cue.get('volume',cfg.get('volume',1.0)))
-    if not .5<=speed<=2:raise ValueError('Speech speed must be between 0.5 and 2')
+        return local_synth(project,cfg,cue,approved=approved,trial=trial,actual=actual)
+    voice=actual['voice']
+    speed=actual['speed'];pitch=cue.get('pitch',cfg.get('pitch','+0Hz'));volume=float(cue.get('volume',cfg.get('volume',1.0)))
     if not .1<=volume<=10:raise ValueError('Speech volume must be between 0.1 and 10')
     if backend=='edge' and volume>2:raise ValueError('Edge speech volume must be between 0.1 and 2')
     text=cue.get('tts',cue.get('text',''));audio_path=cue.get('audio')
     provider=cue.get('_card_provider') if backend=='minimax' else None
     if provider:
         text=provider['provider_text']
-    model=cfg.get('model') or env.get('MINIMAX_MODEL','speech-2.8-hd') if backend=='minimax' else cfg.get('model','')
-    signature={'backend':backend,'voice':voice,'model':model,'speed':speed,'pitch':pitch,'volume':volume,'tts':text,'adapter':2}
+    model=actual['model']
+    signature={**actual,'pitch':pitch,'volume':volume,'tts':text,'adapter':3}
     if cfg.get('_classroom_take'):
         signature['classroom_take']=cfg['_classroom_take']
-    signature.update(resource_id=cfg.get('resource_id',env.get('DOUBAO_RESOURCE_ID','seed-tts-2.0')),host=env.get('MINIMAX_API_HOST','https://api.minimaxi.com'),emotion=cue.get('emotion'))
+    signature['emotion']=cue.get('emotion')
     matches = provider['pinyin'] if provider else (matched_pronunciations(text, cfg.get('minimax_pronunciation'), cue.get('minimax_pronunciation'))
                if backend == 'minimax' else {})
     if matches:
         signature['pronunciation_dict'] = minimax_dictionary(matches)
     if backend=='user':
         if not audio_path:raise ValueError(f'Cue {cue["id"]} needs an explicit audio file')
-        source=(project/audio_path).resolve();signature['source_sha256']=hashlib.sha256(source.read_bytes()).hexdigest()
+        source=(project/audio_path).resolve();signature['source_sha256']=digest(source)
+        if not trial:
+            from trial_review import verify_recording
+            verify_recording(project,cue,signature['source_sha256'])
     key=hashlib.sha256(json.dumps(signature,sort_keys=True,ensure_ascii=False).encode()).hexdigest()[:24]
     cache=project/'cache/audio';cache.mkdir(parents=True,exist_ok=True);wav=cache/(key+'.wav');meta=cache/(key+'.json')
     if wav.exists() and meta.exists():
-        d=json.loads(meta.read_text());d.update(file=str(wav),cache_hit=True);return d
+        try:
+            d=json.loads(meta.read_text())
+            if d.get('signature')==signature and d.get('audio_sha256')==digest(wav):
+                return {**d,'file':str(wav),'cache_hit':True}
+        except (OSError,ValueError):
+            pass
     if backend in KEYS and not env.get(KEYS[backend]):
         raise ValueError(f'{KEYS[backend]} is needed for selected backend {backend}. Draft generation remains available.')
     words=[];ext='mp3'
-    if backend=='user':raw=source.read_bytes();ext=source.suffix.lstrip('.')
+    if backend=='user':
+        raw=source.read_bytes();ext=source.suffix.lstrip('.')
+        if hashlib.sha256(raw).hexdigest()!=signature['source_sha256']:
+            raise ValueError(f"音色锁：{cue['id']} 的录音在导入期间发生变化。")
     elif backend=='edge':
         import edge_tts
         async def run():
@@ -116,13 +178,13 @@ def synth(project,cfg,cue):
             return b''.join(data),timings
         raw,words=asyncio.run(run())
     elif backend=='glm':
-        raw=http('https://open.bigmodel.cn/api/paas/v4/audio/speech',{'model':'glm-tts','input':text,'voice':voice,'response_format':'wav','speed':speed},{'Authorization':'Bearer '+env['GLM_API_KEY']});ext='wav'
+        raw=http('https://open.bigmodel.cn/api/paas/v4/audio/speech',{'model':model,'input':text,'voice':voice,'response_format':'wav','speed':speed},{'Authorization':'Bearer '+env['GLM_API_KEY']});ext='wav'
         if not raw.startswith(b'RIFF'):raise RuntimeError('GLM returned a non-WAV response')
     elif backend=='doubao':
-        raw=http('https://openspeech.bytedance.com/api/v3/tts/unidirectional',{'user':{'uid':'physics-notebook-video'},'req_params':{'text':text,'speaker':voice,'audio_params':{'format':'mp3','sample_rate':24000,'speech_rate':round((speed-1)*100),'enable_subtitle':True}}},{'X-Api-Key':env['DOUBAO_API_KEY'],'X-Api-Resource-Id':cfg.get('resource_id',env.get('DOUBAO_RESOURCE_ID','seed-tts-2.0')),'X-Api-Request-Id':str(uuid.uuid4())})
+        raw=http('https://openspeech.bytedance.com/api/v3/tts/unidirectional',{'user':{'uid':'physics-notebook-video'},'req_params':{'text':text,'speaker':voice,'audio_params':{'format':'mp3','sample_rate':24000,'speech_rate':round((speed-1)*100),'enable_subtitle':True}}},{'X-Api-Key':env['DOUBAO_API_KEY'],'X-Api-Resource-Id':actual['resource_id'],'X-Api-Request-Id':str(uuid.uuid4())})
         raw,words=parse_doubao(raw)
     elif backend=='minimax':
-        host=env.get('MINIMAX_API_HOST','https://api.minimaxi.com').rstrip('/')
+        host=actual['host']
         if not host.startswith('https://'):raise ValueError('MiniMax endpoint must use HTTPS')
         payload={'model':model,'text':text,'stream':False,'voice_setting':{'voice_id':voice,'speed':speed,'vol':volume,'pitch':_minimax_pitch(pitch)},'audio_setting':{'format':'mp3','sample_rate':32000,'bitrate':128000,'channel':1},'subtitle_enable':True,'subtitle_type':'word','output_format':'hex'}
         if matches:payload['pronunciation_dict']=signature['pronunciation_dict']
@@ -148,7 +210,9 @@ def synth(project,cfg,cue):
         part.replace(wav)
     finally:temp.unlink(missing_ok=True)
     with wave.open(str(wav)) as w:duration=w.getnframes()/w.getframerate()
-    d={'duration':duration,'words':words,'signature':signature};meta.write_text(json.dumps(d,ensure_ascii=False))
+    d={'duration':duration,'words':words,'signature':signature,'audio_sha256':digest(wav)}
+    from production_workflow import save
+    save(meta,d)
     d.update(file=str(wav),cache_hit=False);return d
 
 

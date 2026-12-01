@@ -1,5 +1,6 @@
 """Semantic one-page layouts, formula-step expansion and visual QA."""
 import copy
+import math
 
 PRESETS={
     'one-page-problem':{
@@ -26,6 +27,16 @@ PRESETS={
     },
 }
 
+def zone_rect(name, rect):
+    if not isinstance(rect,list) or len(rect)!=4:
+        raise ValueError(f'Layout zone {name} must be [x,y,w,h]')
+    x,y,w,h=map(float,rect)
+    if (not all(map(math.isfinite,(x,y,w,h))) or w<=0 or h<=0
+            or x<120 or y<95 or x+w>1200 or y+h>655):
+        raise ValueError(f'Layout zone {name} leaves the writing area')
+    return [x,y,w,h]
+
+
 def page_spec(value):
     if not value:return None
     if isinstance(value,str):value={'preset':value}
@@ -34,19 +45,27 @@ def page_spec(value):
     if preset not in PRESETS:raise ValueError(f'Unknown layout preset {preset!r}')
     spec=copy.deepcopy(PRESETS[preset]);spec.update({k:v for k,v in value.items() if k!='zones'});spec['preset']=preset
     spec['zones'].update(value.get('zones',{}))
-    for name,rect in spec['zones'].items():
-        if not isinstance(rect,list) or len(rect)!=4:raise ValueError(f'Layout zone {name} must be [x,y,w,h]')
-        x,y,w,h=map(float,rect)
-        if w<=0 or h<=0 or x<120 or y<95 or x+w>1200 or y+h>655:raise ValueError(f'Layout zone {name} leaves the writing area')
-        spec['zones'][name]=[x,y,w,h]
+    spec['zones']={name:zone_rect(name,rect) for name,rect in spec['zones'].items()}
     if spec.get('flow') not in (None, 'measured'):
         raise ValueError('layout.flow only supports measured')
-    for field in ('carry','prewritten','checkpoints','motion_boxes'):
+    for field in ('carry','prewritten','checkpoints','motion_boxes','clear_scratch','visual_checkpoints','scratch_zones'):
         if field in spec and not isinstance(spec[field],list):
             raise ValueError(f'layout.{field} must be a list')
     for field in ('carry','prewritten'):
         if any(not isinstance(key,str) or not key for key in spec.get(field,[])):
             raise ValueError(f'layout.{field} contains action or group IDs')
+    spec.setdefault('scratch_zones',[z for z in ('derivation','explanation','scratch') if z in spec['zones']])
+    if any(not isinstance(z,str) or z not in spec['zones'] or z=='persistent' for z in spec['scratch_zones']):
+        raise ValueError('layout.scratch_zones 须为已定义的过程草稿区，常驻锁区单独保留。')
+    for clear in spec.get('clear_scratch', []):
+        if not isinstance(clear,dict) or not isinstance(clear.get('cue'),str):
+            raise ValueError('clear_scratch 须指定本页口播 cue。')
+        zones, at = clear.get('zones'), clear.get('at','start')
+        if (not isinstance(zones,list) or not zones
+                or any(not isinstance(k,str) or k not in spec['zones'] for k in zones)):
+            raise ValueError('clear_scratch 须列出已有的草稿区名称。')
+        if at not in ('start','end') and not isinstance(at,dict):
+            raise ValueError('clear_scratch.at 须为 start、end 或口播词锚点。')
     return spec
 
 def _xy(zone,line,gap,padding,dx=0,dy=0):return zone[0]+padding+dx,zone[1]+padding+line*gap+dy
@@ -149,18 +168,25 @@ def audit_page(page):
         box=_bbox(block)
         if box:
             items.append({'cue':cue_id,'action':block['action'],'id':block.get('id'),
-                          'type':block.get('kind'),'zone':block.get('zone'),
+                          'type':block.get('kind'),'zone':block.get('zone'),'epoch':block.get('board_epoch',0),
                           'bbox':[round(x,1) for x in box],'allow_overlap':block.get('allow_overlap',False)})
             if spec and spec.get('flow')=='measured' and block.get('kind') in ('text','math') and block.get('size',32)<22:
                 warnings.append({'code':'small-writing','message':f'{cue_id}:{block["action"]} 在横屏手机缩略图中字号偏小。','items':[items[-1]]})
     readable=[x for x in items if x['type'] in ('text','math','charge') and not x['allow_overlap']]
     for i,a in enumerate(readable):
         for b in readable[i+1:]:
+            if a['zone'] == b['zone'] and a['epoch'] != b['epoch']:
+                continue
             area=_intersection(a['bbox'],b['bbox']);small=min((a['bbox'][2]-a['bbox'][0])*(a['bbox'][3]-a['bbox'][1]),(b['bbox'][2]-b['bbox'][0])*(b['bbox'][3]-b['bbox'][1]))
             if small>0 and area/small>.08:warnings.append({'code':'overlap','message':f'{a["cue"]}:{a["action"]} overlaps {b["cue"]}:{b["action"]}','items':[a,b]})
     if spec:
         for name,rect in spec['zones'].items():
-            area=rect[2]*rect[3];used=sum(max(0,x['bbox'][2]-x['bbox'][0])*max(0,x['bbox'][3]-x['bbox'][1]) for x in readable if x['zone']==name)
+            area=rect[2]*rect[3];occupied={}
+            for item in readable:
+                if item['zone']==name:
+                    a,b,c,d=item['bbox'];epoch=item['epoch']
+                    occupied[epoch]=occupied.get(epoch,0)+max(0,c-a)*max(0,d-b)
+            used=max(occupied.values(),default=0)
             if area and used/area>.72:warnings.append({'code':'zone-density','message':f'Zone {name} density is {used/area:.0%}'})
     return {'page':page['id'],'preset':spec.get('preset') if spec else None,'items':items,'warnings':warnings}
 
@@ -170,9 +196,15 @@ def audit_lesson(pages):
         warnings.extend({'page':page['id'],**w} for w in report['warnings'])
         if page.get('problem_id'):problems.setdefault(page['problem_id'],[]).append(page['id'])
     for problem,ids in problems.items():
-        managed={p['id'] for p in pages if p.get('layout',{}).get('carry')}
+        managed={p['id'] for p in pages if p.get('layout',{}).get('carry') or p.get('persistent_lock')}
         if len(ids)>1 and not all(key in managed for key in ids[1:]):warnings.append({'code':'problem-spans-pages','problem_id':problem,'pages':ids,'message':f'Problem {problem} spans {len(ids)} pages'})
     return {'status':'pass' if not warnings else 'attention','pages':reports,'warnings':warnings}
+
+def blocking_warnings(layout):
+    # Intentional full-question lessons can span several boards. Keep the
+    # advisory visible, while enforcing every in-page readability warning.
+    return [row for row in layout['warnings'] if row.get('code')!='problem-spans-pages']
+
 
 def focus_state(page,t):
     if page.get('camera')=='static':return {'amount':0,'zoom':1,'center':[640,360]}

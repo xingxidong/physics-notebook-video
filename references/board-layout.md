@@ -12,7 +12,7 @@
 
 用 `id` 或 `board_group` 给图和关系命名。多条笔迹同属一个图时共享组名。续页设置 `"layout":{"preset":"lesson-board","carry":["cart","initial-equation"]}`，把前页这些已写好的笔迹作为本页初始状态。需要延续原生动画时，教案另写新页从哪个物理状态接起。
 
-在首次介绍物理模型的页面，把主图各部分和必要标注编入同一个 `board_group`。设置 `"layout":{"preset":"one-page-problem","prewritten":["circuit"]}`，用已完成的笔迹显示整张图。选中的本页动作从首帧可见，后续仍可被 `carry` 引用。它们使用统一的初始时刻，省去 `at` 和 `write_seconds`。公式与推导中新引入的辅助图继续按讲解顺序逐笔写。对首句口播登记 `{"cue":"read-entry","at":"start","visible":["circuit"]}`，确保学生听到“看 A 点”前能看到整个模型和 A 点标注。
+在首次介绍物理模型的页面，用 `board_group` 将模型轮廓编在一起。把组列入 `layout.prewritten` 后，轮廓可从首帧出现。图内字母、下标、数字、文字说明和推导公式逐笔写，首次引用所需的标注可在口播前的示图环节先落笔。标注与轮廓使用各自的动作 ID。在 `layout.checkpoints` 核对物理对象及标签的出现时刻。续页可用 `carry` 延续前页已经写好的标注。
 
 ## 检查学生实际看到的画面
 
@@ -40,3 +40,29 @@ python3 SKILL/scripts/course.py board-check PROJECT --strict
 这里的框格式是 `[x1,y1,x2,y2]`，对象刚好接触时允许边界相同。只给体积确实应分开的对象登记 `disjoint`。曲面、相互遮挡的三维投影及合法接触优先逐帧看原生预览，必要时登记多组更贴合物体的边界。图中设计为标注物体的标签可用 `label_allow` 记录允许覆盖的板书 ID。
 
 参考 `course.py init PROJECT --example dimension-board`。第二页沿用同一小车图与量纲关系，继续写修正式和结论。
+
+## 核心结论常驻与草稿清屏
+
+在课程顶层设置 `persistent_zones`。一项对应一道题或一段完整的新课推导，从 `start_page` 到 `through_cue` 所在页。用声明顺序安排不同推导的页范围。
+
+```json
+{
+  "persistent_zones": [
+    {
+      "id": "motion-law",
+      "start_page": "p01",
+      "through_cue": "explain-result",
+      "rect": [750, 110, 405, 210],
+      "action_ids": ["force-law", "velocity-law", "answer"]
+    }
+  ]
+}
+```
+
+每个 ID 对应一条逐笔书写的文字或公式动作。给三到五条核心式或结论使用稳定的 ID，板书会按实际落笔时间把它们写入 `persistent` 区。隐去显式 `x`、`y` 可由区域自动排版。已写好的内容续页原位保留，直到 `through_cue` 结束。声明于布局中的非草稿区静态笔迹和题面图片也随页保留。用 `layout.carry` 补充需要保留的其他笔迹，或沿用旧课的续页方式。连续运动跨页时按同一个物理状态安排下一页的画面。
+
+草稿区默认可用已有的 `derivation`、`explanation` 和 `scratch`，也可在 `layout.scratch_zones` 写自己的草稿区列表。为每项清屏给出本页 cue、时点和区域，例如 `"clear_scratch":[{"cue":"substitute","at":"start","zones":["derivation"]}]`。时点也可选 `end` 或 `{"word":"重新整理"}`。区域重排时，后一条口播的板书从腾出的草稿位置接写。写同一句时若用词锚清屏，手动安排这一句前后两式的位置。程序按实测时点核对清屏是否截断书写。
+
+`board-check PROJECT --strict` 用备课时间检查。正式时间轴就绪后，可通过 `board-check PROJECT --measured` 查看同一批检查在实录时间上的位置。抢笔、侵入常驻区、覆盖仍可见的公式、清屏截断等均以错误报告，带画面元素 ID、口播句和时间。紧接的两个笔迹和边界恰好接触的区域可以保留。
+
+图中随物体移动的标记可在手写文字或公式上设置 `"follow":{"x":{"track":"object_x","scale":1}}`，纵坐标同理。初始位置用板书坐标给出，位移由场景状态相对于 `scene_initial` 的变化量乘以 `scale` 决定。先完整写出标记，再驱动对应场景状态。随动位置会进入重叠检查。

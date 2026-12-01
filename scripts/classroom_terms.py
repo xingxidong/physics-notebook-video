@@ -11,7 +11,8 @@ import re
 import sqlite3
 
 from pronunciation import HAN_TERM, SYLLABLE
-from speech_packages import CARDS, ROOT, practice_data
+from doubao_distribution import indexed_note
+from speech_packages import CARDS, ROOT, practice_data, saved_cards, write_cards
 
 NOTES = Path(__file__).resolve().parents[1] / 'references'
 ARCHIVE = ROOT / CARDS
@@ -23,6 +24,9 @@ TIME = re.compile(r'(?<!\d)(?:\d{1,2}:)?\d{1,2}:\d{2}(?:\.\d+)?(?!\d)')
 
 @lru_cache(maxsize=96)
 def _table_rows(path, mtime_ns, size):
+    indexed = indexed_note(path)
+    if indexed:
+        return indexed['rows']
     rows = []
     columns = None
     topic = ''
@@ -78,6 +82,9 @@ def _note_source_index(root, stamps):
 @lru_cache(maxsize=96)
 def _examples(path, mtime_ns, size):
     """Keep complete classroom phrasing, without media references or speaker metadata."""
+    indexed = indexed_note(path)
+    if indexed:
+        return indexed['examples']
     examples = set()
     for line in path.read_text(encoding='utf-8').splitlines():
         if line.startswith(('|', '#')):
@@ -113,21 +120,6 @@ def assemble(refs):
     return card
 
 
-@lru_cache(maxsize=8)
-def _read_archive(path, mtime_ns, size):
-    archive = json.loads(path.read_text(encoding='utf-8'))
-    if archive.get('schema') != 1 or not isinstance(archive.get('cards'), dict):
-        raise ValueError(f'课堂读音卡格式不正确：{path}')
-    return archive['cards']
-
-
-def saved_cards(path):
-    if not path.is_file():
-        return {}
-    info = path.stat()
-    return _read_archive(path, info.st_mtime_ns, info.st_size)
-
-
 def collect(directory, archive, requested=None):
     saved = saved_cards(archive)
     cards = dict(saved) if requested is None else {term:saved[term] for term in requested if term in saved}
@@ -153,6 +145,10 @@ def collect(directory, archive, requested=None):
                     card['example'] = phrase
                     break
         cards[term] = {**cards.get(term, {}), **card}
+    for term, card in cards.items():
+        example = card.get('example', '').rstrip()
+        if example and example[-1] not in '。！？':
+            cards[term] = {**card, 'example': example + '。'}
     return cards
 
 
@@ -176,6 +172,12 @@ def reference_examples():
 
 
 def context_sense(term, text, offset):
+    if term == '倒数':
+        before, after = text[:offset], text[offset+len(term):]
+        if re.match(r'\s*(?:到|至|第[零一二两三四五六七八九十百\d]|[零一二两三四五六七八九十百\d]+\s*(?:秒|分钟|小时|拍))', after):
+            return 'dao4 shu3'
+        if re.search(r'(?:求|取|算|计算|它的|该数的|这个数的|原数的)\s*$', before):
+            return 'dao4 shu4'
     for reading, rule in practice()['senses'].get(term, {}).items():
         for phrase in rule['phrases']:
             start = offset - phrase.index(term)
@@ -272,16 +274,7 @@ def learning_cards(occurrences):
 
 def _compile_cards(directory, archive):
     cards = collect(directory, archive)
-    archive.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=archive.parent, delete=False) as file:
-        tmp = Path(file.name)
-    try:
-        fields = (json.dumps(term, ensure_ascii=False) + ': ' + json.dumps(card, ensure_ascii=False)
-                  for term,card in sorted(cards.items()))
-        tmp.write_text('{"schema":1,"cards":{\n' + ',\n'.join(fields) + '\n}}\n', encoding='utf-8')
-        tmp.replace(archive)
-    finally:
-        tmp.unlink(missing_ok=True)
+    write_cards(archive,cards)
     return cards
 
 

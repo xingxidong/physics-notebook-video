@@ -1,238 +1,36 @@
 # 物理逐笔板书视频技能
 
-当前版本 0.27.14。给它一道物理题或一节课的主题，可以制作带中文配音的逐笔板书视频，也能导出学生讲义和可编辑的 TikZ 配图。使用时需要支持 Agent Skills 和本地命令的宿主。
+版本 0.28.5。面向支持 Agent Skills 和本地命令的 Agent 宿主，制作带中文配音的物理讲解视频。
 
-0.27.14 按[八步流程](references/production-workflow.md)制作，附读音卡包、目标音色包、自我成长包和五组可编辑材料。斜面样例共用通用字形，重放时再生成时间轴与检查报告。
+0.28.5 新增题图建课、四套教学预设和六种发布包。
 
-0.27.9 内置 Academic Humanizer。备新授课或习题课时，可以按[课堂文案改稿说明](references/classroom-language-editing.md)修改讲稿。重写[两份长课模板](assets/starter-kit/long-lessons/README.md)，各段均附试讲。符合条件的 Apple Silicon Mac 安装技能时会同时下载[本地 Qwen 配音](references/platform-install.md#随技能安装本地配音)。
+0.28.4 新增环境体检、课程项目驾驶舱和离线对照审阅台。
 
-公开仓库保留读音卡、反馈和复试记录，随包试音使用公开合成音色。个人音色配置、参考录音和私人试听留在本机。
+0.28.3 在板书中保留核心式，自动检查抢笔、遮挡和讲解时长分布，并从交付 MP4 提取逐条核对的视觉关键帧。
 
-## 教案审阅与交付
+0.28.2 按语段组缓存独立视频单元。复录后只重渲染内容或局部节奏变化的单元，重新计算全局字幕并登记新版成片。
 
-先扫自我成长包，再按课型备课。先渲染从片头到总结的全课无配音 MP4，包含动画、逐笔板书、公式和图中字母等标记。把这份视频、完整讲稿、教案、板书、学生讲义和单独的实录试音交给授课人。确认后用 `approve-plan` 记录，再开始正式配音，并按实录时间合成。逐句核对成片后交付视频、学生讲义 PDF 和可编辑的 LaTeX、TikZ 源码。片头可按课程指定作者信息，或从本机作者配置读取。[审阅教案的步骤](references/review-workflow.md)
+0.28.1 在正式配音与复录前锁定已批准的引擎、模型、音色、参考录音和语速。整课母带生成前统一各语段的有效响度，并给过短的接缝补停顿。
 
-两个课型都可用 `estimate-duration` [估算课长](references/duration-planning.md)，教案并列显示教学预算与按讲稿推算的时长。配音检查分开提醒句内疑似卡壳和段与段之间的空档，`voice-check --listen CUE_ID --context` 导出相邻语句供连续回听。
+0.28.0 支持在离线试听页逐处审核。将导出的 JSON 贴回制课对话或用 `apply-review` 回灌，当前成片账本、自我成长包和待重录清单会同步更新。
 
-## 选择课型
+0.27.18 在成片复查中区分实质音素分歧和对齐疑点，按有效讲话响度、接缝点击和实际句间静音分级。试听清单优先展示阻断项，同一语段共用一段试听。
 
-| 课型 | 适用内容 | 课堂推进 |
-|---|---|---|
-| [习题课](references/problem-workflow.md) | 指定题目、题解或习题集 | 题面入屏，演示题设过程，结合主图和辅助图逐步推导 |
-| [新授课](references/concept-lesson.md) | 新概念、定律或教材章节 | 观察与对照，引出关系，逐笔写完整结论，给出思考和应用 |
+0.27.17 增加 WorkBuddy 完整包和豆包精简包。豆包包保留全部读音卡、目标音色读法和自我成长库。课堂笔记默认打包为索引，历史试听原声可从同版本通用包校验恢复。见[多平台分发说明](references/platform-install.md)。
 
-两种课型共用一个安装包。直接对 Agent 说“使用 $physics-notebook-video，把这道题做成习题课”或“使用 $physics-notebook-video，讲一节关于电场强度的新授课”。也可从两个可编辑示例开始：
+0.27.16 将识音分歧和声音接缝疑点登记到[全课声音修订账本](references/production-workflow.md#全课声音修订账本)。试听清单显示同一位置的识音差异，并从当前 MP4 截取完整句。补齐了 132 张读音卡，见[18 张词卡人工补写清单](references/term-glossaries/0.27.16-人工补写清单.md)。
 
-~~~sh
-python3 scripts/course.py init exercise-demo --kind problem
-python3 scripts/course.py init concept-demo --kind concept
-~~~
+0.27.15 增加[全课声音修订账本](references/production-workflow.md#全课声音修订账本)。按术语、字母或出现编号展开同类问题，按实际 MP4 的逐处试听完成覆盖率检查。
 
-习题课载入追逐运动示例，新授课载入位移式的量纲检查示例。各自用 `build PROJECT --draft` 查看布局与落笔顺序。两种课型共用板书笔迹、动画引擎、配音缓存和导出命令。讲到结论时，视频会在板书上把它写完整，学生可以暂停抄写。
+0.27.14 让斜面样例与正课共用汉字笔画数据，时间轴和检查报告随样例重放生成。通用安装包按 500 个文件的上限检查。
 
-## 制作能力
+0.27.13 使用[八步正式制作流程](references/production-workflow.md)。作者审核完整讲稿、板书、教案、动画、学生讲义和实录试音后开始正式配音。读音卡包和目标音色包分别随技能安装。
 
-可以把文字和公式逐笔写到板书上，边画图边讲推导。支持 MiniMax、Edge 配音和同步字幕，用 Motion Canvas 或 Manim 渲染。支持页面缓存和批量导出，也能保存 TikZ 配图和板书 PDF。完整制作流程已在 macOS 上试过。Windows 和 Linux 的完整安装流程还有待试用。
+0.27.10 在成片审查中加入[口播连贯性检查](references/speech-continuity.md)，从实际 MP4 定位词内长停顿、句间急接和修订后的接缝。
 
-模板默认采用固定画面、无逐页标题的笔记本样式和自然课堂口播。MiniMax 音色优先读取本机已配置的默认值。使用者可指定其他样式与音色。
+0.27.9 内置 Academic Humanizer，[课堂文案改稿](references/classroom-language-editing.md)纳入新授课和习题课。重写[两份长课模板](assets/starter-kit/long-lessons/README.md)，各段均附试讲。符合条件的 Apple Silicon Mac 安装技能时会同时下载[本地 Qwen 配音](references/platform-install.md#随技能安装本地配音)。
 
-项目仓库：[xingxidong/physics-notebook-video](https://github.com/xingxidong/physics-notebook-video)。
-
-下载：[最新版本](https://github.com/xingxidong/physics-notebook-video/releases/latest)。
-
-## 平台支持
-
-| 平台 | 安装方式 | 说明 |
-|---|---|---|
-| Codex | `~/.codex/skills/physics-notebook-video` 或项目 `.codex/skills/` | 原生 Agent Skills |
-| Claude Code | `~/.claude/skills/physics-notebook-video` 或项目 `.claude/skills/` | 原生 Agent Skills |
-| claude.ai | 上传发布 ZIP | 需支持自定义 Skill 和代码执行的账户方案 |
-| 豆包工作 | 在开发者平台上传豆包 ZIP | 公开上架需企业认证和审核 |
-| DeepSeek | 在 Codex、Claude Code、OpenCode 等宿主中使用 DeepSeek 模型 | DeepSeek 官方聊天端当前无本地 Skill 商店 |
-| 其他宿主 | 安装到宿主的 Agent Skills/capability 目录 | 遵循 `agentskills.io` |
-
-平台是执行文件和脚本的宿主，模型是负责推理与生成的供应商。同一个 Codex/Claude/OpenCode 宿主可以使用 OpenAI、Anthropic、豆包或 DeepSeek 模型，技能源码不变。各平台能运行哪些功能，见[跨平台安装](references/platform-install.md)。
-
-## 统一安装器
-
-克隆仓库后，使用同一个脚本安装：
-
-```sh
-git clone https://github.com/xingxidong/physics-notebook-video.git
-cd physics-notebook-video
-python3 scripts/platform_install.py info
-python3 scripts/platform_install.py install --target codex
-# 或
-python3 scripts/platform_install.py install --target claude
-```
-
-安装到项目级目录：
-
-```sh
-python3 scripts/platform_install.py install --target codex --scope project --project /path/to/project
-python3 scripts/platform_install.py install --target claude --scope project --project /path/to/project
-```
-
-生成通用上传包。通过豆包平台上传时，按其独立的容量要求检查。[平台限制](references/platform-install.md#zip-文件数限制)
-
-```sh
-python3 scripts/platform_install.py package --target universal --output physics-notebook-video.zip
-```
-
-安装器复制技能后自动配置并检查 Manim 和 Motion Canvas。通过宿主界面导入 ZIP 或手动复制目录后，从技能目录运行 `python3 scripts/platform_install.py animation-engines`。见[安装动画引擎](references/platform-install.md#安装动画引擎)。
-
-安装完成后开启新会话。Codex 使用 `$physics-notebook-video`，Claude Code 可使用 `/physics-notebook-video`，也可以让宿主按 `description` 自动触发。已安装同名技能时，显式使用 `--update`；更新保留 `.env` 和 `runtime-local.json`。
-
-## 准备运行环境
-
-需要 Python 3.11 或更新版本、FFmpeg/ffprobe、中文字体。题面排版需要 XeLaTeX、xeCJK、amsmath 和 PyMuPDF。Motion Canvas 还需要 Node.js 20 或更新版本、npm 和 Chromium 系浏览器。原生 Manim 的 MathTex 需要 TeX 和 dvisvgm。
-
-在工作目录为课程脚本安装 Python 依赖。将 `PHYSICS_SKILL` 改成实际安装目录：
-
-```sh
-PHYSICS_SKILL="$HOME/.codex/skills/physics-notebook-video"
-python3 -m venv .venv
-.venv/bin/python -m pip install -r "$PHYSICS_SKILL/assets/requirements.txt"
-.venv/bin/python "$PHYSICS_SKILL/scripts/course.py" doctor
-```
-
-动画引擎安装后写入本机的 `runtime-local.json`，其中记录引擎环境与浏览器的位置。更新技能时保留这个配置。
-
-具体引擎设置与原生三维场景见 [引擎说明](references/renderers.md)。
-
-## 第一次运行：先看布局
-
-首次使用可以先做一遍[从一页 PDF 到成片的示例](assets/starter-kit/incline/README.md)。
-
-```sh
-python3 "$PHYSICS_SKILL/scripts/sample_kit.py" render /ABS/EMPTY/demo
-```
-
-它使用随包音频，输出约一分半的完整视频、板书与预览，不调用配音接口。下面的课型示例用于自己备课。
-
-```sh
-.venv/bin/python "$PHYSICS_SKILL/scripts/course.py" init lesson-demo --title "点电荷的电场" --backend minimax
-.venv/bin/python "$PHYSICS_SKILL/scripts/course.py" build lesson-demo --draft
-```
-
-打开 `lesson-demo/preview.html` 或 `contact-sheet.png`。这一步使用自带示例和估算时长，供安装与版面检查。
-
-教案经人确认后，将技能中的 `.env.example` 复制为 `lesson-demo/.env`，在本地填入自己的 MiniMax API Key：
-
-```dotenv
-MINIMAX_API_KEY=自己的密钥
-MINIMAX_API_HOST=https://api.minimax.cn
-```
-
-然后生成正式视频：
-
-```sh
-# 依照教案审阅流程准备全套材料与试音，完成确认后再运行 build。
-.venv/bin/python "$PHYSICS_SKILL/scripts/course.py" review-plan lesson-demo
-.venv/bin/python "$PHYSICS_SKILL/scripts/course.py" build lesson-demo --video --renderer motion-canvas --width 1920
-.venv/bin/python "$PHYSICS_SKILL/scripts/captions.py" lesson-demo --burn
-```
-
-待审成片为 `lesson-demo/video-captioned.mp4`。对该文件运行 `quality-check lesson-demo --stage final --video-file video-captioned.mp4`，按 [制作流程](references/production-workflow.md) 完成实际试听与观看，再用 `finalize lesson-demo --video-file video-captioned.mp4` 生成交付清单。需要先试另一种配音时，可在 `init` 中选择 `--backend edge`；Edge 需要联网。
-
-## 习题课的资料与用法
-
-请同时提供题目和参考解答，图片、PDF、文字均可。只有题目时，Agent 也会独立求解。原件先登记，再将识别后的题干、参考解答和逐步推导转成课程源：
-
-```sh
-python3 "$PHYSICS_SKILL/scripts/intake.py" my-problem --problem question.png --solution answer.pdf
-```
-
-实际转写、解题与图文编排由当前 Agent 完成，程序保留原件和来源哈希。详细流程见 [题目与解答](references/problem-workflow.md)。
-
-向已安装技能的 Agent 提供题图或讲义，然后发送：
-
-```text
-使用 $physics-notebook-video，将这道题制作成物理竞赛讲解视频。
-我会同时提供题目和参考解答；公式转写为 LaTeX，逐式对照原图，补全参考解答中的省略步骤。
-用我已配置的 MiniMax 音色，文案像老师自然讲课。
-逐笔书写，每页不加标题；保留必要推导、过程配图和可编辑 TikZ。
-题目要出现在视频里，情景用 Motion Canvas 或 Manim 动起来，镜头保持固定。
-导出1080p视频、字幕、讲义与课程源。
-```
-
-新题由当前 Agent 完成物理推导、图形与口播编排；渲染、重新编码和缓存复用由程序执行。图形和笔画组件可随题型继续积累。
-
-内置组件涵盖受力图、斜面、抛体、电偶极、高斯面、直流回路、薄透镜和机械波。用完整示例检查组件布局：
-
-```sh
-python3 "$PHYSICS_SKILL/scripts/course.py" init components-demo --example components --backend minimax
-python3 "$PHYSICS_SKILL/scripts/course.py" build components-demo --draft
-python3 "$PHYSICS_SKILL/scripts/course.py" component-check components-demo --strict
-```
-
-组件字段与物理参数见 [参数化物理图形组件](references/components.md)。
-
-体验 v0.8 的“题目入屏、情景运动、逐步推导”完整示例：
-
-```sh
-python3 "$PHYSICS_SKILL/scripts/course.py" init pursuit-demo --example pursuit --backend minimax
-python3 "$PHYSICS_SKILL/scripts/course.py" teaching-check pursuit-demo
-python3 "$PHYSICS_SKILL/scripts/course.py" build pursuit-demo --draft
-# 先生成教案，等审阅者明确确认后记录 approve-plan。
-python3 "$PHYSICS_SKILL/scripts/course.py" review-plan pursuit-demo
-python3 "$PHYSICS_SKILL/scripts/course.py" build pursuit-demo --video --renderer motion-canvas --width 1920
-```
-
-安装包里有这道题和参考解答。情景中的运动按模型计算，板书逐步写出 8 个中间式。`teaching-report.json` 记录资料和课程结构的检查结果。制作时还要复算并查看画面。模型设置见 [情景动画](references/scenario-animation.md)。
-
-v0.7 的斜面完整示例包含底边接触、受力线附着、逐行推导和结果停留：
-
-```sh
-python3 "$PHYSICS_SKILL/scripts/course.py" init incline-demo --example incline --backend minimax
-python3 "$PHYSICS_SKILL/scripts/course.py" build incline-demo --draft
-python3 "$PHYSICS_SKILL/scripts/course.py" component-check incline-demo --strict
-```
-
-## 长课与多 Agent
-
-目标时长超过 45 分钟时，可让主 Agent 先建立课程合同，再把不同教学段交给最多三个章节 Agent 并行制作。每个章节 Agent 同时完成本段的物理、口播、板书和 TikZ；主 Agent 最后统一合并、生成正式配音和视频。
-
-从示例建立计划：
-
-```sh
-cp "$PHYSICS_SKILL/assets/team-plan.example.json" long-course/team-plan.json
-python3 "$PHYSICS_SKILL/scripts/team.py" init long-course --plan long-course/team-plan.json
-python3 "$PHYSICS_SKILL/scripts/team.py" status long-course --fail-on-error
-```
-
-各章节完成 `fragment.json` 后：
-
-```sh
-python3 "$PHYSICS_SKILL/scripts/team.py" validate long-course
-python3 "$PHYSICS_SKILL/scripts/team.py" merge long-course
-python3 "$PHYSICS_SKILL/scripts/course.py" build long-course --draft
-```
-
-`validate` 已包含动作、字形和几何范围检查。定稿后使用下列命令正式制作；它会先执行严格时长门和合并，通过后才调用 TTS 与视频渲染：
-
-```sh
-python3 "$PHYSICS_SKILL/scripts/team.py" build-final long-course --renderer motion-canvas --width 1920
-```
-
-成片后用 `team.py verify-video long-course --video long-course/video-captioned.mp4` 检查最低时长。
-
-各段要交哪些文件、合并前要检查什么，见[多 Agent 工作流](references/multi-agent.md)。
-
-## 分享给其他人
-
-直接发送发布 ZIP 和这份 README 即可。接收者安装到自己的 Agent 宿主，并配置自己的运行环境与配音账户。
-
-分享 [GitHub 仓库](https://github.com/xingxidong/physics-notebook-video) 或 [最新发布页](https://github.com/xingxidong/physics-notebook-video/releases/latest)，接收者即可自行下载。每个版本同时提供 ZIP 与 SHA256 校验文件。
-
-发布包包含代码、模板、依赖锁文件与第三方材料说明。语音服务账户、费用及生成内容所需的模型使用量由各使用者自己的环境承担。第三方材料来源见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md)。
-
-## 版本记录
-
-<details>
-<summary>查看 0.6 到 0.27.8 的改动</summary>
-
-0.27.8 将[自我成长库的跨课复试](references/classroom-transfer.md)接入备课和成片复查。保留每次试用的完整课堂句、结果及短样，记录故障发生的环节，按当前版改法回看依据。
+0.27.8 将[自我成长包的跨课复试](references/classroom-transfer.md)接入备课和成片复查。保留每次试用的完整课堂句、结果及短样，记录故障发生的环节，按当前版改法回看依据。
 
 0.27.7 从真实课稿、赛题和讲义新增[68 张读音卡](references/term-glossaries/扩展-0.27.7/README.md)，整库 3,740 张。订正 23 张旧卡，修复“三相交流电”和“偏转角”的跨词误判。
 
@@ -290,6 +88,34 @@ python3 "$PHYSICS_SKILL/scripts/team.py" build-final long-course --renderer moti
 
 0.16.0 加入[统一制作检查](references/quality-workflow.md)：习题课重点关联实际板书，按教学段比较时长；所有布局参与可见性检查，配音严格检查包含句内疑似卡壳、段间空档和术语试听。`quality-check` 汇总具体问题与尚需观看试听的范围。本地作者信息随安装保留，通用安装包不携带个人作者配置。
 
+## 教案审阅与交付
+
+新课先走 [人审教案](references/review-workflow.md)。`preview` 渲染从片头到总结的全课无配音 MP4，包含动画、逐笔板书、公式和图中标记。`review-plan` 生成教案和完整讲稿。提交全课无配音 MP4、教案、讲稿、板书、学生讲义和单独的实录试音。用户确认后登记 `approve-plan`，再正式配音并按实录时间合成。最终交付视频、学生讲义和可编辑配图。片头可按课程指定作者信息，或从本机作者配置读取。
+
+两个课型都可用 `estimate-duration` [估算课长](references/duration-planning.md)，教案并列显示教学预算与按讲稿推算的时长。配音检查分开提醒句内疑似卡壳和段与段之间的空档，`voice-check --listen CUE_ID --context` 导出相邻语句供连续回听。
+
+## 选择课型
+
+| 课型 | 适用内容 | 课堂推进 |
+|---|---|---|
+| [习题课](references/problem-workflow.md) | 指定题目、题解或习题集 | 题面入屏，演示题设过程，结合主图和辅助图逐步推导 |
+| [新授课](references/concept-lesson.md) | 新概念、定律或教材章节 | 观察与对照，引出关系，逐笔写完整结论，给出思考和应用 |
+
+两种课型共用一个安装包。直接对 Agent 说“使用 $physics-notebook-video，把这道题做成习题课”或“使用 $physics-notebook-video，讲一节关于电场强度的新授课”。也可从两个可编辑示例开始：
+
+~~~sh
+python3 scripts/course.py init exercise-demo --kind problem
+python3 scripts/course.py init concept-demo --kind concept
+~~~
+
+习题课载入追逐运动示例，新授课载入位移式的量纲检查示例。各自用 `build PROJECT --draft` 查看布局与落笔顺序。两种课型继续使用同一套板书笔迹、动画引擎、配音缓存和导出命令。完整结论在讲解中写完，学生可自行暂停记笔记。
+
+## 制作能力
+
+已完成并实测：中文与公式逐笔书写、图文推导、MiniMax 与 Edge 配音、同步字幕、Motion Canvas 和 Manim 渲染、页面缓存、批量导出，以及 TikZ 与板书 PDF。0.6 新增八类参数化物理图形组件；0.7 默认固定画面、取消公式行间连接箭头，加入滑块接触检查、组件附着点和书写时长控制。当前完整视频流程在 macOS 上验证；Windows、Linux 的完整安装流程尚未验证。
+
+模板默认采用固定画面、无逐页标题的笔记本样式和自然课堂口播。MiniMax 音色优先读取本机已配置的默认值。使用者可指定其他样式与音色。
+
 0.10.6 为概念课增加完整结论板书。定义和定律关联实际手写动作，时间轴检查全部写出后的保留时间。见 [知识点结论板书](references/knowledge-board.md)。
 
 0.10.5 加强课堂口播改写。配音前报告引用具体原句，提示套话、重复段首、句中断点和密集报数。配音后报告提供回听位置。见 [课堂表达与节奏](references/classroom-delivery.md)。
@@ -308,8 +134,198 @@ python3 "$PHYSICS_SKILL/scripts/team.py" build-final long-course --renderer moti
 
 0.8.1 修复 Manim 中很短的笔画显示：点导数上方的小点、物理点标记等绘制为实际圆点，普通笔画采用圆形端点，保留完整数学记号。
 
-0.7 将固定画面设为默认，去掉公式行间的连接箭头，加入滑块接触检查、组件附着点和书写时长控制。
+项目仓库：[xingxidong/physics-notebook-video](https://github.com/xingxidong/physics-notebook-video)。
 
-0.6 新增八类参数化物理图形组件。
+下载：[最新版本](https://github.com/xingxidong/physics-notebook-video/releases/latest)。
 
-</details>
+
+## 平台支持
+
+| 平台 | 安装方式 | 说明 |
+|---|---|---|
+| Codex | `~/.codex/skills/physics-notebook-video` 或项目 `.codex/skills/` | 原生 Agent Skills |
+| Claude Code | `~/.claude/skills/physics-notebook-video` 或项目 `.claude/skills/` | 原生 Agent Skills |
+| claude.ai | 上传发布 ZIP | 需支持自定义 Skill 和代码执行的账户方案 |
+| 豆包工作 | 在开发者平台上传豆包 ZIP | 公开上架需企业认证和审核 |
+| DeepSeek | 在 Codex、Claude Code、OpenCode 等宿主中使用 DeepSeek 模型 | DeepSeek 官方聊天端当前无本地 Skill 商店 |
+| 其他宿主 | 安装到宿主的 Agent Skills/capability 目录 | 遵循 `agentskills.io` |
+
+平台是执行文件和脚本的宿主，模型是负责推理与生成的供应商。同一个 Codex/Claude/OpenCode 宿主可以使用 OpenAI、Anthropic、豆包或 DeepSeek 模型，技能源码不变。详细能力边界见 [跨平台安装](references/platform-install.md)。
+
+## 统一安装器
+
+克隆仓库后，使用同一个脚本安装：
+
+```sh
+git clone https://github.com/xingxidong/physics-notebook-video.git
+cd physics-notebook-video
+python3 scripts/platform_install.py info
+python3 scripts/platform_install.py install --target codex
+# 或
+python3 scripts/platform_install.py install --target claude
+```
+
+安装到项目级目录：
+
+```sh
+python3 scripts/platform_install.py install --target codex --scope project --project /path/to/project
+python3 scripts/platform_install.py install --target claude --scope project --project /path/to/project
+```
+
+生成通用上传包和豆包专用检查包：
+
+```sh
+python3 scripts/platform_install.py package --target universal --output physics-notebook-video.zip
+python3 scripts/platform_install.py package --target workbuddy --output physics-notebook-video-workbuddy.zip
+python3 scripts/platform_install.py package --target doubao --output physics-notebook-video-doubao.zip
+```
+
+安装器复制技能后自动配置并检查 Manim 和 Motion Canvas。通过宿主界面导入 ZIP 或手动复制目录后，从技能目录运行 `python3 scripts/platform_install.py animation-engines`。见[安装动画引擎](references/platform-install.md#安装动画引擎)。
+
+需要在本机逐处筛查普通话术语声调时，可以在安装命令上加 `--with-pronunciation-audit`，或在已安装的技能目录运行 `python3 scripts/platform_install.py pronunciation-audit`。程序和模型下载到本机，课程音轨在本机分析。见[本地声调检查](references/quality-workflow.md#本地声调检查)。
+
+安装完成后开启新会话。Codex 使用 `$physics-notebook-video`，Claude Code 可使用 `/physics-notebook-video`，也可以让宿主按 `description` 自动触发。已安装同名技能时，显式使用 `--update`；更新保留 `.env` 和 `runtime-local.json`。
+
+## 准备运行环境
+
+需要 Python 3.11 或更新版本、FFmpeg/ffprobe、中文字体。题面排版需要 XeLaTeX、xeCJK、amsmath 和 PyMuPDF。Motion Canvas 还需要 Node.js 20 或更新版本、npm 和 Chromium 系浏览器。原生 Manim 的 MathTex 需要 TeX 和 dvisvgm。
+
+在工作目录为课程脚本安装 Python 依赖。将 `PHYSICS_SKILL` 改成实际安装目录：
+
+```sh
+PHYSICS_SKILL="$HOME/.codex/skills/physics-notebook-video"
+python3 -m venv .venv
+.venv/bin/python -m pip install -r "$PHYSICS_SKILL/assets/requirements.txt"
+.venv/bin/python "$PHYSICS_SKILL/scripts/course.py" doctor
+```
+
+动画引擎安装后写入本机的 `runtime-local.json`，其中记录引擎环境与浏览器的位置。更新技能时保留这个配置。
+
+具体引擎设置与原生三维场景见 [引擎说明](references/renderers.md)。
+
+## 第一次运行：先看布局
+
+想先完整跑通一次，使用[一页 PDF 到成片样例](assets/starter-kit/incline/README.md)：
+
+```sh
+python3 "$PHYSICS_SKILL/scripts/sample_kit.py" render /ABS/EMPTY/demo
+```
+
+它使用随包音频，输出约一分半的完整视频、板书与预览，不调用配音接口。下面的课型示例用于自己备课。
+
+```sh
+.venv/bin/python "$PHYSICS_SKILL/scripts/course.py" init lesson-demo --title "点电荷的电场" --backend minimax
+.venv/bin/python "$PHYSICS_SKILL/scripts/course.py" build lesson-demo --draft
+```
+
+打开 `lesson-demo/preview.html` 或 `contact-sheet.png`。这一步使用自带示例和估算时长，供安装与版面检查。
+
+教案经人确认后，将技能中的 `.env.example` 复制为 `lesson-demo/.env`，在本地填入自己的 MiniMax API Key：
+
+```dotenv
+MINIMAX_API_KEY=自己的密钥
+MINIMAX_API_HOST=https://api.minimax.cn
+```
+
+然后生成正式视频：
+
+```sh
+# 先生成教案，等审阅者明确确认后记录 approve-plan。
+.venv/bin/python "$PHYSICS_SKILL/scripts/course.py" review-plan lesson-demo
+.venv/bin/python "$PHYSICS_SKILL/scripts/course.py" build lesson-demo --video --renderer motion-canvas --width 1920
+.venv/bin/python "$PHYSICS_SKILL/scripts/captions.py" lesson-demo --burn
+```
+
+待审成片为 `lesson-demo/video-captioned.mp4`。对该文件运行 `quality-check lesson-demo --stage final --video-file video-captioned.mp4`，按[制作流程](references/production-workflow.md)完成逐句试听与观看。用 `submit-final` 将当前版送人工审核。处理意见并收到「可以了」后，用 `finalize` 生成交付清单。两条命令都指定 `--video-file video-captioned.mp4`。需要试另一种配音时，可在 `init` 中选择联网的 `--backend edge`。
+
+## 习题课的资料与用法
+
+请同时提供题目和参考解答，图片、PDF、文字均可。只有题目时，Agent 也会独立求解。原件先登记，再将识别后的题干、参考解答和逐步推导转成课程源：
+
+```sh
+python3 "$PHYSICS_SKILL/scripts/intake.py" my-problem --problem question.png --solution answer.pdf
+```
+
+实际转写、解题与图文编排由当前 Agent 完成，程序保留原件和来源哈希。详细流程见 [题目与解答](references/problem-workflow.md)。
+
+向已安装技能的 Agent 提供题图或讲义，然后发送：
+
+```text
+使用 $physics-notebook-video，将这道题制作成物理竞赛讲解视频。
+我会同时提供题目和参考解答；公式转写为 LaTeX，逐式对照原图，补全参考解答中的省略步骤。
+用我已配置的 MiniMax 音色，文案像老师自然讲课。
+逐笔书写，每页不加标题；保留必要推导、过程配图和可编辑 TikZ。
+题目要出现在视频里，情景用 Motion Canvas 或 Manim 动起来，镜头保持固定。
+导出1080p视频、字幕、讲义与课程源。
+```
+
+新题由当前 Agent 完成物理推导、图形与口播编排；渲染、重新编码和缓存复用由程序执行。图形和笔画组件可随题型继续积累。
+
+内置组件涵盖受力图、斜面、抛体、电偶极、高斯面、直流回路、薄透镜和机械波。用完整示例检查组件布局：
+
+```sh
+python3 "$PHYSICS_SKILL/scripts/course.py" init components-demo --example components --backend minimax
+python3 "$PHYSICS_SKILL/scripts/course.py" build components-demo --draft
+python3 "$PHYSICS_SKILL/scripts/course.py" component-check components-demo --strict
+```
+
+组件字段与物理参数见 [参数化物理图形组件](references/components.md)。
+
+体验 v0.8 的“题目入屏、情景运动、逐步推导”完整示例：
+
+```sh
+python3 "$PHYSICS_SKILL/scripts/course.py" init pursuit-demo --example pursuit --backend minimax
+python3 "$PHYSICS_SKILL/scripts/course.py" teaching-check pursuit-demo
+python3 "$PHYSICS_SKILL/scripts/course.py" build pursuit-demo --draft
+# 先生成教案，等审阅者明确确认后记录 approve-plan。
+python3 "$PHYSICS_SKILL/scripts/course.py" review-plan pursuit-demo
+python3 "$PHYSICS_SKILL/scripts/course.py" build pursuit-demo --video --renderer motion-canvas --width 1920
+```
+
+该示例随包提供文字题目和参考解答。物理运动由模型计算，含 8 个有依据的中间式。`teaching-report.json` 检查资料与结构，数学和物理正确性仍由推导、计算和画面审阅共同确定。模型设置见 [情景动画](references/scenario-animation.md)。
+
+v0.7 的斜面完整示例包含底边接触、受力线附着、逐行推导和结果停留：
+
+```sh
+python3 "$PHYSICS_SKILL/scripts/course.py" init incline-demo --example incline --backend minimax
+python3 "$PHYSICS_SKILL/scripts/course.py" build incline-demo --draft
+python3 "$PHYSICS_SKILL/scripts/course.py" component-check incline-demo --strict
+```
+
+## 长课与多 Agent
+
+目标时长超过 45 分钟时，可让主 Agent 先建立课程合同，再把不同教学段交给最多三个章节 Agent 并行制作。每个章节 Agent 同时完成本段的物理、口播、板书和 TikZ；主 Agent 最后统一合并、生成正式配音和视频。
+
+从示例建立计划：
+
+```sh
+cp "$PHYSICS_SKILL/assets/team-plan.example.json" long-course/team-plan.json
+python3 "$PHYSICS_SKILL/scripts/team.py" init long-course --plan long-course/team-plan.json
+python3 "$PHYSICS_SKILL/scripts/team.py" status long-course --fail-on-error
+```
+
+各章节完成 `fragment.json` 后：
+
+```sh
+python3 "$PHYSICS_SKILL/scripts/team.py" validate long-course
+python3 "$PHYSICS_SKILL/scripts/team.py" merge long-course
+python3 "$PHYSICS_SKILL/scripts/course.py" build long-course --draft
+```
+
+`validate` 已包含动作、字形和几何范围检查。定稿后使用下列命令正式制作；它会先执行严格时长门和合并，通过后才调用 TTS 与视频渲染：
+
+```sh
+python3 "$PHYSICS_SKILL/scripts/team.py" build-final long-course --renderer motion-canvas --width 1920
+```
+
+成片后用 `team.py verify-video long-course --video long-course/video-captioned.mp4` 检查最低时长。
+
+详细任务边界、片段格式与质量门见 [多 Agent 工作流](references/multi-agent.md)。
+
+## 分享给其他人
+
+直接发送发布 ZIP 和这份 README 即可。接收者安装到自己的 Agent 宿主，并配置自己的运行环境与配音账户。
+
+分享 [GitHub 仓库](https://github.com/xingxidong/physics-notebook-video) 或 [最新发布页](https://github.com/xingxidong/physics-notebook-video/releases/latest)，接收者即可自行下载。每个版本同时提供 ZIP 与 SHA256 校验文件。
+
+发布包包含代码、模板、依赖锁文件与第三方材料说明。语音服务账户、费用及生成内容所需的模型使用量由各使用者自己的环境承担。第三方材料来源见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md)。
